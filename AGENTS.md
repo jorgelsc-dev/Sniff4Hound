@@ -3,6 +3,8 @@
 ## Project Structure & Module Organization
 `sniff4hound/` contains the Python runtime and API: `app.py`, `manage.py`, `sniffer.py`, `honeypot.py`, `store.py`, `auth.py`, and helpers. Bundled JSON assets live in `sniff4hound/data/`. `tests/` holds backend smoke and integration tests. `desktop/` is the Electron shell; `desktop/frontend/` is the Vue 3 + Vuetify SPA it loads directly off disk (never served over HTTP - see the Desktop App section below), with source in `desktop/frontend/src/` (`components/`, `views/`, `router/`, `state/`, `utils/`) and static files in `desktop/frontend/public/`.
 
+**Rust migration (in progress, see [docs/rust-migration.md](docs/rust-migration.md)):** `rust/` is the replacement runtime, a single binary whose only dependency is `wsbuilder` (pinned `=0.1.1`; add no other crate). `desktop-shell/` is the new thin Electron client (tray + one window on the runtime's HTTPS console, CA pinned, never root). `packaging/deb/` builds the `sniff4hound` and `sniff4hound-desktop` packages and `packaging/apt/` the signed APT repository and `install.sh` published on Pages. Ported routes keep the Python response shape and are listed in `rust/src/api.rs::PORTED_ENDPOINTS`; unported `/api/*` routes answer 501.
+
 ## Build, Test, and Development Commands
 - `python -m pip install -e .`: install the backend in editable mode from the repo root.
 - `python -m sniff4hound.manage`: run the runtime locally.
@@ -12,6 +14,9 @@
 - `cd desktop/frontend && npm run dev`: start the Vite dev server (fast iteration only - see the Desktop App section for how to verify a change for real).
 - `cd desktop/frontend && npm test`: run frontend linting.
 - `cd desktop/frontend && npm run build`: build the production frontend bundle.
+- `cd rust && cargo test && cargo clippy --all-targets -- -D warnings`: Rust runtime tests and lints; `cargo run -- serve` with `SNIFF4HOUND_DATA_DIR`/`SNIFF4HOUND_PORT` for a local HTTPS runtime.
+- `cd desktop-shell && npm ci && npm test`: thin desktop shell tests (`npm run dev` opens it against the runtime in `/etc/default/sniff4hound` or the `SNIFF4HOUND_*` env).
+- `packaging/deb/build.sh`: builds `dist/apt/*.deb`; `packaging/apt/build_repo.sh OUT stable=DIR next=DIR` builds the signed APT repo.
 - `cd desktop && npm run dev`: launch the actual Electron app. The script clears `ELECTRON_RUN_AS_NODE` automatically; use Electron for desktop runs and verification.
 
 ## Coding Style & Naming Conventions

@@ -1,0 +1,27 @@
+#!/bin/sh
+set -e
+
+case "$1" in
+  configure)
+    # Operators in this group can read the security code and manage the
+    # service from the desktop shell. Users are added by install.sh (or by
+    # hand: sudo usermod -aG sniff4hound "$USER"), never silently here.
+    if ! getent group sniff4hound >/dev/null; then
+      addgroup --system --quiet sniff4hound 2>/dev/null || groupadd --system sniff4hound
+    fi
+    install -d -m 0755 /var/lib/sniff4hound
+
+    if [ -d /run/systemd/system ]; then
+      systemctl daemon-reload >/dev/null 2>&1 || true
+      if [ -z "$2" ]; then
+        systemctl enable sniff4hound.service >/dev/null 2>&1 || true
+      fi
+      # Fresh install starts it; `apt upgrade` restarts it on the new binary.
+      if systemctl is-enabled --quiet sniff4hound.service 2>/dev/null; then
+        systemctl restart sniff4hound.service || echo "sniff4hound: el servicio no arrancó; revisa journalctl -u sniff4hound" >&2
+      fi
+    fi
+    ;;
+esac
+
+exit 0

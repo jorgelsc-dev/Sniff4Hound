@@ -1,0 +1,11 @@
+// Members of the sniff4hound group may start, stop and restart the
+// sniff4hound service (and nothing else) without a password, so the
+// desktop shell's tray menu works for the operator.
+polkit.addRule(function (action, subject) {
+    if (action.id == "org.freedesktop.systemd1.manage-units" &&
+        action.lookup("unit") == "sniff4hound.service" &&
+        ["start", "stop", "restart"].indexOf(action.lookup("verb")) >= 0 &&
+        subject.isInGroup("sniff4hound") && subject.local && subject.active) {
+        return polkit.Result.YES;
+    }
+});

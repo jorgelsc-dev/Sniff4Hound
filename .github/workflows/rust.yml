@@ -1,0 +1,148 @@
+name: rust
+
+# Rust runtime (rust/), desktop shell (desktop-shell/) and their Debian
+# packages. Pull requests run the checks; every push to main also builds the
+# .deb pair and publishes it as a `next-*` prerelease, then asks docs-pages
+# to rebuild the APT repository (https://sniff4hound.jorgelsc.dev/apt, suite
+# `next`). The stable suite is fed by `v*` releases once the Rust runtime
+# reaches parity (see docs/rust-migration.md).
+
+on:
+  pull_request:
+    paths:
+      - "rust/**"
+      - "desktop-shell/**"
+      - "packaging/**"
+      - ".github/workflows/rust.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "rust/**"
+      - "desktop-shell/**"
+      - "packaging/**"
+      - "desktop/frontend/**"
+      - ".github/workflows/rust.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  checks:
+    name: Rust runtime + desktop shell checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Rust tests and lints
+        working-directory: rust
+        run: |
+          rustup component add clippy rustfmt
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: desktop-shell/package-lock.json
+
+      - name: Desktop shell tests
+        working-directory: desktop-shell
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+
+      - name: Packaging scripts parse
+        run: |
+          for f in packaging/deb/build.sh packaging/apt/build_repo.sh packaging/apt/fetch_release_debs.sh; do bash -n "$f"; done
+          for f in packaging/apt/install.sh packaging/deb/*/postinst packaging/deb/*/postrm packaging/deb/*/prerm; do sh -n "$f"; done
+          python3 scripts/check_lockfile_registries.py desktop-shell/package-lock.json
+
+  package:
+    name: Build Rust Debian packages
+    needs: checks
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            desktop/frontend/package-lock.json
+            desktop-shell/package-lock.json
+
+      - name: Version
+        id: meta
+        run: |
+          stamp="$(date -u +%Y%m%d%H%M)"
+          echo "version=1.0.0~next.${stamp}" >> "$GITHUB_OUTPUT"
+          echo "tag=next-${stamp}-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Build packages
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: packaging/deb/build.sh
+
+      - name: Inspect packages
+        run: |
+          for deb in dist/apt/*.deb; do dpkg-deb --info "$deb" | sed -n '/Package:/,/Depends:/p'; done
+          (cd dist/apt && sha256sum -c ./*.sha256)
+
+      - name: Upload packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sniff4hound-rust-debs
+          path: |
+            dist/apt/*.deb
+            dist/apt/*.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+  publish-next:
+    name: Publish next prerelease
+    needs: package
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - name: Download packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sniff4hound-rust-debs
+          path: dist
+
+      - name: Create prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.package.outputs.tag }}
+          VERSION: ${{ needs.package.outputs.version }}
+        run: |
+          (cd dist && sha256sum -c ./*.sha256)
+          gh release create "$TAG" dist/*.deb dist/*.sha256 \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --prerelease --latest=false \
+            --title "Sniff4Hound next $VERSION (Rust)" \
+            --notes "Rust runtime preview $VERSION. Install or update through APT: curl -fsSL https://sniff4hound.jorgelsc.dev/install.sh | sudo sh -s -- --channel next"
+          # Releases made with GITHUB_TOKEN trigger no workflows; dispatch can.
+          gh workflow run docs-pages.yml --repo "$GITHUB_REPOSITORY" --ref main

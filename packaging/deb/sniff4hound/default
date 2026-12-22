@@ -1,0 +1,9 @@
+# Sniff4Hound runtime settings, read by sniff4hound.service and by the
+# desktop shell. Apply changes with: sudo systemctl restart sniff4hound
+#
+# Address the HTTPS console listens on. Keep 127.0.0.1 unless you need
+# remote sensors; the certificate also covers this IP when it is not a wildcard.
+SNIFF4HOUND_HOST=127.0.0.1
+SNIFF4HOUND_PORT=45678
+# Set to 0 only on an isolated lab machine.
+SNIFF4HOUND_REQUIRE_AUTH=1

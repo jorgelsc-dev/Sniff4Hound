@@ -1,0 +1,24 @@
+[package]
+name = "sniff4hound"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+description = "Sniff4Hound runtime (Rust): HTTPS API and web console on wsbuilder."
+license = "MIT"
+repository = "https://github.com/jorgelsc-dev/Sniff4Hound"
+publish = false
+
+# The only dependency, pinned exactly: wsbuilder itself has none.
+[dependencies]
+wsbuilder = "=0.1.1"
+
+[[bin]]
+name = "sniff4hound"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+panic = "unwind"

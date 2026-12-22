@@ -9,6 +9,7 @@ on:
       - "landing/**"
       - "mkdocs.yml"
       - "requirements-docs.txt"
+      - "packaging/apt/**"
       - ".github/workflows/docs-pages.yml"
   workflow_dispatch:
 
@@ -90,6 +91,31 @@ jobs:
           cp docs/.nojekyll public-site/.nojekyll
           cp docs/CNAME public-site/CNAME
           cp docs/404.html public-site/404.html
+
+      # APT repository at /apt (suites stable and next) and the installer at
+      # /install.sh. The .deb files come from GitHub releases (Pages keeps
+      # nothing between deploys); rust.yml dispatches this workflow after
+      # each `next-*` prerelease. Skipped, with a notice, until the
+      # APT_SIGNING_KEY secret exists: an unsigned repository is useless.
+      - name: Build APT repository
+        if: github.event.repository.visibility == 'public'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+          APT_SIGNING_PASSPHRASE: ${{ secrets.APT_SIGNING_PASSPHRASE }}
+        run: |
+          if [ -z "$APT_SIGNING_KEY" ]; then
+            echo "::notice title=APT repository skipped::Set the APT_SIGNING_KEY secret (ASCII-armored private key) to publish https://sniff4hound.jorgelsc.dev/apt. See docs/install.md."
+            exit 0
+          fi
+          sudo apt-get install -y -qq apt-utils >/dev/null
+          packaging/apt/fetch_release_debs.sh "$RUNNER_TEMP/debs"
+          packaging/apt/build_repo.sh public-site/apt \
+            stable="$RUNNER_TEMP/debs/stable" next="$RUNNER_TEMP/debs/next"
+          fingerprint="$(gpg --batch --with-colons --show-keys public-site/apt/sniff4hound-archive-keyring.gpg | awk -F: '$1=="fpr"{print $10; exit}')"
+          sed "s/@APT_KEY_FINGERPRINT@/${fingerprint}/" packaging/apt/install.sh > public-site/install.sh
+          chmod 0644 public-site/install.sh
+          du -sh public-site/apt
 
       - name: Upload Pages artifact
         if: github.event.repository.visibility == 'public'

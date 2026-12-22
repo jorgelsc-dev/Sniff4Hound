@@ -1,0 +1,16 @@
+#!/bin/sh
+set -e
+
+case "$1" in
+  configure)
+    # Chromium's setuid sandbox helper must be root-owned and 4755.
+    if [ -f /usr/lib/sniff4hound-desktop/chrome-sandbox ]; then
+      chown root:root /usr/lib/sniff4hound-desktop/chrome-sandbox
+      chmod 4755 /usr/lib/sniff4hound-desktop/chrome-sandbox
+    fi
+    command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q /usr/share/applications || true
+    command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -t /usr/share/icons/hicolor || true
+    ;;
+esac
+
+exit 0
