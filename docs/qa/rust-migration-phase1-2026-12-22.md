@@ -135,3 +135,30 @@ Status: ready for review
 Validation (when fixed): yaml válido; landing `npm ci --ignore-scripts && npm run lint && npm run build` pasan
 Remaining risk: el entorno `apt-signing` debe limitarse a `main` en Settings (@jorgelsc-dev)
 ```
+
+```text
+Title: [medium] publish aceptaba /apt e install.sh del job de build si el job apt no los aportaba
+Owner: @claude-code (fase 1)
+Severity: medium — el job build ejecuta código npm/pip de terceros; si apt se saltaba o no tenía clave, un install.sh plantado en su artefacto se habría publicado
+Evidence:
+- revisión de seguridad automática del push de 8d5daea: `needs.apt.result != 'failure'` y un `continue-on-error` en la descarga
+Acceptance criteria:
+- publish borra public-site/apt y public-site/install.sh antes de superponer el artefacto firmado
+- publish y deploy solo corren en main y exigen que apt termine bien; apt-site solo se descarga si apt informa `built=true`, sin continue-on-error
+PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/412
+Status: ready for review
+Validation (when fixed): yaml válido; revisión de las condiciones de los jobs
+```
+
+```text
+Title: [high] `wsbuilder==1.3.0` ya no existe en PyPI: falla la instalación del runtime Python
+Owner: @jorgelsc-dev
+Severity: high — `pip install -e .` falla en todas las ramas; ci.yml «Python install (3.12)» está en rojo (no es un check obligatorio)
+Evidence:
+- run 51197603999: "No matching distribution found for wsbuilder==1.3.0 (from versions: none)"
+- curl https://pypi.org/pypi/wsbuilder/json — 404
+Acceptance criteria:
+- republicar wsbuilder (Python) en PyPI o fijar la dependencia a una fuente reproducible (git+https con hash); o retirar el runtime Python al terminar la migración a Rust
+PR/commit: N/A — externo a este cambio; el último CI verde en main es 3df3ff5 (2026-10-25)
+Status: new
+```
