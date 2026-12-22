@@ -81,14 +81,17 @@ sudo apt purge sniff4hound    # además borra /var/lib/sniff4hound
   (`packaging/apt/fetch_release_debs.sh`) y genera `/apt` con
   `packaging/apt/build_repo.sh`. Conserva las 3 versiones más recientes por
   paquete y suite, y publica `install.sh` con la huella de la clave.
-- La firma necesita el secret `APT_SIGNING_KEY` (clave privada en ASCII armor;
-  `APT_SIGNING_PASSPHRASE` es opcional). Sin él, el repositorio no se publica.
-  Para crearla:
+- La firma se hace en un job aparte (`apt`): runner limpio, sin npm ni pip,
+  solo desde `main`. Usa el secret `APT_SIGNING_KEY` del entorno
+  `apt-signing` (clave privada en ASCII armor; `APT_SIGNING_PASSPHRASE` es
+  opcional). En Settings → Environments → `apt-signing`, limita las ramas de
+  despliegue a `main`. Sin el secret, el repositorio no se publica. Para crear
+  la clave:
 
   ```bash
   export GNUPGHOME="$(mktemp -d)"
   gpg --batch --passphrase '' --quick-gen-key "Sniff4Hound APT <apt@sniff4hound.jorgelsc.dev>" ed25519 sign 5y
-  gpg --armor --export-secret-keys | gh secret set APT_SIGNING_KEY --repo jorgelsc-dev/Sniff4Hound
+  gpg --armor --export-secret-keys | gh secret set APT_SIGNING_KEY --env apt-signing --repo jorgelsc-dev/Sniff4Hound
   rm -rf "$GNUPGHOME"
   ```
 

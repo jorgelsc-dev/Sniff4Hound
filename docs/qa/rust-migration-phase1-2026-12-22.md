@@ -119,3 +119,19 @@ Acceptance criteria:
 PR/commit: N/A — requiere VM con root
 Status: new
 ```
+
+```text
+Title: [medium] La clave de firma APT compartía job con código de build de terceros
+Owner: @claude-code (fase 1)
+Severity: medium — un paquete npm/pip comprometido del build de la landing o de mkdocs podía dejar un `gpg` o un script alterado en el runner y robar APT_SIGNING_KEY
+Evidence:
+- revisión de seguridad automática de 20a7ba2: el paso «Build APT repository» de docs-pages.yml estaba en el mismo job que `npm ci` y `pip install`
+Acceptance criteria:
+- la firma corre en un job propio (`apt`), sin npm ni pip y solo desde main, con el secret en el entorno `apt-signing`
+- el job `publish` une los artefactos sin checkout; solo `deploy` tiene permisos de Pages
+- la landing instala con `npm ci --ignore-scripts`
+PR/commit: rama feat/rust-runtime-apt (pendiente de PR)
+Status: ready for review
+Validation (when fixed): yaml válido; landing `npm ci --ignore-scripts && npm run lint && npm run build` pasan
+Remaining risk: el entorno `apt-signing` debe limitarse a `main` en Settings (@jorgelsc-dev)
+```

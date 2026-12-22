@@ -13,10 +13,9 @@ on:
       - ".github/workflows/docs-pages.yml"
   workflow_dispatch:
 
+# Only the deploy job gets Pages rights; the build job runs npm/pip code.
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
@@ -39,7 +38,7 @@ jobs:
       - name: Build landing page
         working-directory: landing
         run: |
-          npm ci
+          npm ci --ignore-scripts
           npm run lint
           npm run build
 
@@ -70,10 +69,6 @@ jobs:
         run: |
           echo "::notice title=Docs published only from a public repo::Site built and validated, but not published: GitHub Pages needs this repository to be public (or a paid plan). Nothing to fix here."
 
-      - name: Configure Pages
-        if: github.event.repository.visibility == 'public'
-        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
-
       # The published site is the landing page at the root with the MkDocs
       # build nested under /docs/, so https://sniff4hound.jorgelsc.dev/ serves
       # the landing and /docs/ serves the documentation.
@@ -92,45 +87,114 @@ jobs:
           cp docs/CNAME public-site/CNAME
           cp docs/404.html public-site/404.html
 
-      # APT repository at /apt (suites stable and next) and the installer at
-      # /install.sh. The .deb files come from GitHub releases (Pages keeps
-      # nothing between deploys); rust.yml dispatches this workflow after
-      # each `next-*` prerelease. Skipped, with a notice, until the
-      # APT_SIGNING_KEY secret exists: an unsigned repository is useless.
-      - name: Build APT repository
+      - name: Upload site artifact
         if: github.event.repository.visibility == 'public'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: public-site
+          path: public-site
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  # APT repository at /apt (suites stable and next) and the installer at
+  # /install.sh. The .deb files come from GitHub releases (Pages keeps nothing
+  # between deploys); rust.yml dispatches this workflow after each `next-*`
+  # prerelease.
+  #
+  # Signing runs here, on a fresh runner that installs no npm/pip packages,
+  # so no third-party build code shares a machine with the key. The key is a
+  # secret of the `apt-signing` environment (restrict it to `main` in the
+  # repository settings) and the job only runs from main.
+  apt:
+    if: github.event.repository.visibility == 'public' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: apt-signing
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fetch packages from releases
         env:
           GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get install -y -qq apt-utils >/dev/null
+          packaging/apt/fetch_release_debs.sh "$RUNNER_TEMP/debs"
+
+      - name: Build and sign APT repository
+        env:
           APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
           APT_SIGNING_PASSPHRASE: ${{ secrets.APT_SIGNING_PASSPHRASE }}
         run: |
+          mkdir -p apt-site
           if [ -z "$APT_SIGNING_KEY" ]; then
-            echo "::notice title=APT repository skipped::Set the APT_SIGNING_KEY secret (ASCII-armored private key) to publish https://sniff4hound.jorgelsc.dev/apt. See docs/install.md."
+            echo "::notice title=APT repository skipped::Set APT_SIGNING_KEY in the apt-signing environment to publish https://sniff4hound.jorgelsc.dev/apt. See docs/install.md."
             exit 0
           fi
-          sudo apt-get install -y -qq apt-utils >/dev/null
-          packaging/apt/fetch_release_debs.sh "$RUNNER_TEMP/debs"
-          packaging/apt/build_repo.sh public-site/apt \
+          packaging/apt/build_repo.sh apt-site/apt \
             stable="$RUNNER_TEMP/debs/stable" next="$RUNNER_TEMP/debs/next"
-          fingerprint="$(gpg --batch --with-colons --show-keys public-site/apt/sniff4hound-archive-keyring.gpg | awk -F: '$1=="fpr"{print $10; exit}')"
-          sed "s/@APT_KEY_FINGERPRINT@/${fingerprint}/" packaging/apt/install.sh > public-site/install.sh
-          chmod 0644 public-site/install.sh
-          du -sh public-site/apt
+          fingerprint="$(gpg --batch --with-colons --show-keys apt-site/apt/sniff4hound-archive-keyring.gpg | awk -F: '$1=="fpr"{print $10; exit}')"
+          [ -n "$fingerprint" ] || { echo "no fingerprint in the exported keyring" >&2; exit 1; }
+          sed "s/@APT_KEY_FINGERPRINT@/${fingerprint}/" packaging/apt/install.sh > apt-site/install.sh
+          chmod 0644 apt-site/install.sh
+          du -sh apt-site/apt
+
+      - name: Upload APT artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: apt-site
+          path: apt-site
+          if-no-files-found: ignore
+          retention-days: 1
+
+  # Merges the two artifacts. No checkout: no repository or dependency code
+  # runs here.
+  publish:
+    needs: [build, apt]
+    if: >-
+      always() && github.event.repository.visibility == 'public' &&
+      needs.build.result == 'success' && needs.apt.result != 'failure'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Download site
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: public-site
+          path: public-site
+
+      - name: Download APT repository
+        if: needs.apt.result == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: apt-site
+          path: public-site
 
       - name: Upload Pages artifact
-        if: github.event.repository.visibility == 'public'
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: public-site
 
   deploy:
-    needs: build
-    if: github.event.repository.visibility == 'public'
+    needs: publish
+    if: always() && needs.publish.result == 'success'
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - name: Configure Pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
