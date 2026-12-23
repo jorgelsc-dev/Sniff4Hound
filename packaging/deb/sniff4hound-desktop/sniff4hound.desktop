@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Sniff4Hound
+Comment=Consola de Sniff4Hound (captura y análisis de red)
+Exec=sniff4hound-desktop %U
+Icon=sniff4hound
+Terminal=false
+Categories=Network;Security;
+StartupWMClass=Sniff4Hound

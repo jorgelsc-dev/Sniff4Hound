@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Sniff4Hound (bandeja)
+Comment=Icono de Sniff4Hound en la bandeja del sistema
+Exec=sniff4hound-desktop --tray
+Icon=sniff4hound
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

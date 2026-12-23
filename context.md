@@ -1,0 +1,37 @@
+# Sniff4Hound — contexto
+
+## Qué es
+Sniffer y honeypot de red para Linux con consola web (Vue 3 + Vuetify). Está
+en plena migración del runtime de Python a Rust (`wsbuilder` como única
+dependencia) y de un `.deb` monolítico a un repositorio APT.
+
+## Estructura
+- `sniff4hound/`: runtime Python actual (~35k líneas, 114 rutas en `app.py`). Se retira al llegar a la paridad.
+- `rust/`: runtime Rust. `api.rs` (rutas, `PORTED_ENDPOINTS`), `auth.rs` (código de 8 caracteres y backoff), `tls_store.rs` (CA persistente), `web.rs` (SPA estática y CSP), `config.rs` (env `SNIFF4HOUND_*`). Tests en `rust/tests/api.rs` con `App::dispatch`.
+- `desktop/`: Electron del runtime Python (pesado y elevado). Se retira junto con Python.
+- `desktop/frontend/`: SPA Vue, compartida por ambos runtimes (hash history, `location.origin`, Bearer).
+- `desktop-shell/`: Electron delgado para Rust (bandeja, ventana, pinning de la CA e inyección del Bearer). `lib/runtime.js` es lógica pura con tests.
+- `packaging/deb/`: `build.sh` y los scripts y la unit de cada paquete. `packaging/apt/`: `build_repo.sh`, `fetch_release_debs.sh` e `install.sh`.
+- Docs: `docs/rust-migration.md` (fases), `docs/install.md` (APT), `docs/qa/rust-migration-phase1-2026-12-22.md` (tarjetas).
+
+## Cómo correr y probar
+- Rust: `cd rust && cargo test && cargo clippy --all-targets -- -D warnings`.
+- Runtime local: `SNIFF4HOUND_DATA_DIR=/tmp/s4h SNIFF4HOUND_PORT=45999 cargo run -- serve`; después `curl --cacert /tmp/s4h/tls/ca.pem https://127.0.0.1:45999/api/health`.
+- Shell: `cd desktop-shell && npm ci && npm test`. Para abrirlo, `SNIFF4HOUND_DATA_DIR=... SNIFF4HOUND_PORT=... npm run dev`. `npm ci` no descarga el binario de Electron (npm 12 bloquea install scripts); sirve el de `desktop/node_modules/electron/dist/electron`.
+- Para verificarlo por CDP, usa `SNIFF4HOUND_DESKTOP_DEBUG_PORT=9224`.
+- Paquetes: `packaging/deb/build.sh` genera `dist/apt/` (`SKIP_FRONTEND=1` reutiliza `dist/`).
+- Repo APT de prueba: `ALLOW_UNSIGNED=1` o una clave desechable con `APT_SIGNING_KEY`, más `APT_CONFIG` para un apt aislado.
+- Python: `python -m unittest discover -t . -s tests -q`.
+
+## Decisiones
+- Solo `wsbuilder` en Rust, fijado `=0.1.1`. Nada de libc ni de otras crates: FFI mínima con `extern "C"` (geteuid).
+- Runtime: servicio systemd como root con capacidades mínimas. Escucha HTTPS en 127.0.0.1:45678 (`/etc/default/sniff4hound`).
+- Código de seguridad nuevo en cada arranque, en `/var/lib/sniff4hound/security-code` (0640, grupo `sniff4hound`).
+- Las versiones `next` son `1.0.0~next.<fecha>` (más que cualquier 0.x de Python y menos que 1.0.0). `stable` empieza en `v1.0.0`.
+- Un `.deb` no puede pasar de 99 MB: Pages no admite archivos de más de 100 MB. Por eso el escritorio va en un paquete aparte.
+- Repo APT en Pages, regenerado en cada despliegue a partir de las GitHub Releases (`next-*` prerelease, `v*` estable). Lo firma el job `apt`, aislado y sin npm ni pip, con el secret del entorno `apt-signing`.
+
+## Pendientes
+- Crear el secret `APT_SIGNING_KEY` en el entorno `apt-signing`, limitado a `main` (ver `docs/install.md`). Sin él, docs-pages no publica `/apt` ni `install.sh`.
+- Fases 2–6: store/ORM, captura AF_PACKET y tiempo real, monitores, honeypot y móvil, paridad y retirada de Python/Electron.
+- Probar `install.sh` y los scripts del mantenedor en una VM con root.

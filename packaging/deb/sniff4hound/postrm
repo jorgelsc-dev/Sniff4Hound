@@ -1,0 +1,22 @@
+#!/bin/sh
+set -e
+
+case "$1" in
+  remove)
+    if [ -d /run/systemd/system ]; then
+      systemctl daemon-reload >/dev/null 2>&1 || true
+    fi
+    ;;
+  purge)
+    # Runtime data (local CA, security code, databases) goes only on purge.
+    rm -rf /var/lib/sniff4hound
+    if getent group sniff4hound >/dev/null; then
+      delgroup --system --quiet sniff4hound 2>/dev/null || groupdel sniff4hound 2>/dev/null || true
+    fi
+    if [ -d /run/systemd/system ]; then
+      systemctl daemon-reload >/dev/null 2>&1 || true
+    fi
+    ;;
+esac
+
+exit 0

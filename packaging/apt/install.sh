@@ -1,0 +1,157 @@
+#!/bin/sh
+# Sniff4Hound: configures the APT repository and installs the packages.
+#
+#   curl -fsSL https://sniff4hound.jorgelsc.dev/install.sh | sudo sh
+#   curl -fsSL https://sniff4hound.jorgelsc.dev/install.sh | sudo sh -s -- --channel next
+#
+# After this, updates are just: sudo apt update && sudo apt upgrade
+#
+# Options:
+#   --channel stable|next   APT suite (default: stable)
+#   --desktop | --no-desktop  force/skip the desktop shell (default: auto)
+#   --no-install            only configure the repository
+#   --uninstall             remove the packages and the repository
+#   -y | --yes              do not ask before installing
+set -eu
+
+REPO_URL="https://sniff4hound.jorgelsc.dev/apt"
+KEYRING_URL="$REPO_URL/sniff4hound-archive-keyring.gpg"
+KEYRING="/usr/share/keyrings/sniff4hound-archive-keyring.gpg"
+SOURCES="/etc/apt/sources.list.d/sniff4hound.sources"
+# Filled in when the site is published; a mismatching key is rejected.
+EXPECTED_FINGERPRINT="@APT_KEY_FINGERPRINT@"
+
+say() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
+warn() { printf '\033[1;33m[!]\033[0m %s\n' "$*" >&2; }
+die() { printf '\033[1;31m[x]\033[0m %s\n' "$*" >&2; exit 1; }
+
+machine_has_gui() {
+  if command -v systemctl >/dev/null 2>&1 && [ "$(systemctl get-default 2>/dev/null)" = "graphical.target" ]; then
+    return 0
+  fi
+  for candidate in Xorg Xwayland gnome-shell plasmashell xfce4-session; do
+    command -v "$candidate" >/dev/null 2>&1 && return 0
+  done
+  [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]
+}
+
+operator_user() {
+  if [ -n "${SUDO_USER:-}" ] && [ "${SUDO_USER}" != "root" ]; then
+    printf '%s' "$SUDO_USER"
+  elif [ -n "${PKEXEC_UID:-}" ]; then
+    getent passwd "$PKEXEC_UID" | cut -d: -f1
+  fi
+}
+
+download() {
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL --proto '=https' --tlsv1.2 -o "$2" "$1"
+  elif command -v wget >/dev/null 2>&1; then
+    wget -q --https-only -O "$2" "$1"
+  else
+    die "Necesito curl o wget: sudo apt-get install curl"
+  fi
+}
+
+check_fingerprint() {
+  case "$EXPECTED_FINGERPRINT" in
+    @*@) warn "Este install.sh no trae huella fijada; se confía en HTTPS para la clave."; return 0 ;;
+  esac
+  command -v gpg >/dev/null 2>&1 || { apt-get install -y -qq gnupg >/dev/null || die "No se pudo instalar gnupg para verificar la clave"; }
+  found="$(gpg --batch --with-colons --show-keys "$1" 2>/dev/null | awk -F: '$1=="fpr"{print $10; exit}')"
+  [ "$found" = "$EXPECTED_FINGERPRINT" ] || die "La clave del repositorio no coincide (esperada $EXPECTED_FINGERPRINT, recibida ${found:-ninguna})"
+}
+
+uninstall() {
+  say "Eliminando paquetes de Sniff4Hound"
+  apt-get remove -y sniff4hound-desktop sniff4hound || true
+  rm -f "$SOURCES" "$KEYRING" /etc/apt/sources.list.d/sniff4hound.list
+  apt-get update -qq || true
+  say "Listo. Los datos siguen en /var/lib/sniff4hound (apt purge sniff4hound para borrarlos)."
+}
+
+main() {
+  channel="stable"
+  desktop="auto"
+  install_packages=1
+  assume_yes=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --channel) [ $# -ge 2 ] || die "--channel necesita stable o next"; channel="$2"; shift ;;
+      --channel=*) channel="${1#*=}" ;;
+      --desktop) desktop="yes" ;;
+      --no-desktop) desktop="no" ;;
+      --no-install) install_packages=0 ;;
+      --uninstall) [ "$(id -u)" -eq 0 ] || die "Ejecuta como root: sudo sh install.sh --uninstall"; uninstall; return 0 ;;
+      -y|--yes) assume_yes=1 ;;
+      -h|--help) sed -n '2,17p' "$0" 2>/dev/null || true; return 0 ;;
+      *) die "Opción desconocida: $1" ;;
+    esac
+    shift
+  done
+  case "$channel" in stable|next) ;; *) die "Canal inválido: $channel (stable o next)" ;; esac
+
+  [ "$(id -u)" -eq 0 ] || die "Ejecuta como root: curl -fsSL https://sniff4hound.jorgelsc.dev/install.sh | sudo sh"
+  command -v apt-get >/dev/null 2>&1 || die "Solo sistemas basados en Debian/Ubuntu (apt)."
+  arch="$(dpkg --print-architecture)"
+  case "$arch" in amd64) ;; *) die "Arquitectura $arch aún no publicada (solo amd64)." ;; esac
+
+  say "Configurando el repositorio APT de Sniff4Hound ($channel)"
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' EXIT INT TERM
+  download "$KEYRING_URL" "$tmp/keyring.gpg"
+  check_fingerprint "$tmp/keyring.gpg"
+  install -D -m 0644 "$tmp/keyring.gpg" "$KEYRING"
+  cat > "$SOURCES" <<EOF
+# Sniff4Hound — managed by https://sniff4hound.jorgelsc.dev/install.sh
+Types: deb
+URIs: $REPO_URL
+Suites: $channel
+Components: main
+Architectures: $arch
+Signed-By: $KEYRING
+EOF
+  chmod 0644 "$SOURCES"
+  apt-get update -qq ||
+    die "apt no pudo leer el repositorio $REPO_URL ($channel)"
+
+  if [ "$install_packages" -eq 0 ]; then
+    say "Repositorio listo. Instala con: sudo apt install sniff4hound"
+    return 0
+  fi
+
+  packages="sniff4hound"
+  if [ "$desktop" = "yes" ] || { [ "$desktop" = "auto" ] && machine_has_gui; }; then
+    packages="$packages sniff4hound-desktop"
+  fi
+  if ! apt-cache policy sniff4hound 2>/dev/null | grep -q "$REPO_URL"; then
+    die "El canal '$channel' aún no publica paquetes. Prueba: --channel next"
+  fi
+
+  if [ "$assume_yes" -eq 0 ] && [ -t 0 ]; then
+    printf 'Se instalará: %s. ¿Continuar? [S/n] ' "$packages"
+    read -r answer || answer=""
+    case "$answer" in n|N|no|NO) say "Cancelado. El repositorio queda configurado."; return 0 ;; esac
+  fi
+
+  say "Instalando: $packages"
+  # shellcheck disable=SC2086
+  DEBIAN_FRONTEND=noninteractive apt-get install -y $packages
+
+  user="$(operator_user || true)"
+  if [ -n "$user" ] && getent group sniff4hound >/dev/null; then
+    if ! id -nG "$user" | tr ' ' '\n' | grep -qx sniff4hound; then
+      usermod -aG sniff4hound "$user"
+      warn "$user añadido al grupo sniff4hound: cierra sesión y vuelve a entrar para usar el escritorio."
+    fi
+  fi
+
+  port="$(sed -n 's/^SNIFF4HOUND_PORT=//p' /etc/default/sniff4hound 2>/dev/null | head -1)"
+  say "Sniff4Hound instalado."
+  echo "    Consola:        https://127.0.0.1:${port:-45678}/"
+  echo "    CA local:       /var/lib/sniff4hound/tls/ca.pem"
+  echo "    Servicio:       systemctl status sniff4hound"
+  echo "    Actualizar:     sudo apt update && sudo apt upgrade"
+}
+
+main "$@"

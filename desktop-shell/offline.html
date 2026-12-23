@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-rU8v8hcx2ECG2HJH204Qz4sVTpZOW4JYx8dShLJAjtA='; img-src 'self'">
+<title>Sniff4Hound</title>
+<style>
+  body { margin: 0; height: 100vh; display: grid; place-items: center; background: #0b1220; color: #e2e8f0; font: 15px/1.5 system-ui, sans-serif; }
+  main { max-width: 34rem; padding: 2rem; text-align: center; }
+  img { width: 72px; height: 72px; }
+  h1 { font-size: 1.4rem; margin: .8rem 0 .4rem; }
+  p { color: #94a3b8; }
+  code { background: #1e293b; padding: .1rem .35rem; border-radius: 4px; color: #e2e8f0; }
+  button { margin: .4rem; padding: .55rem 1.1rem; border-radius: 8px; border: 1px solid #334155; background: #1e293b; color: #e2e8f0; font: inherit; cursor: pointer; }
+  button.primary { background: #2563eb; border-color: #2563eb; }
+</style>
+</head>
+<body>
+<main>
+  <img src="assets/icon.png" alt="">
+  <h1 id="title">Sniff4Hound no responde</h1>
+  <p id="detail"></p>
+  <div>
+    <button class="primary" id="start" hidden>Iniciar servicio</button>
+    <button id="retry">Reintentar</button>
+  </div>
+</main>
+<script>
+  const params = new URLSearchParams(location.search);
+  const reason = params.get("reason") || "connect";
+  const messages = {
+    service: ["El servicio está detenido", "El runtime sniff4hound no está en marcha. Inícialo desde aquí o con sudo systemctl start sniff4hound."],
+    ca: ["Falta la CA local", "No se encontró /var/lib/sniff4hound/tls/ca.pem. Arranca el servicio una vez para generarla."],
+    connect: ["No se pudo conectar", "El servicio está activo pero la consola no respondió. Revisa journalctl -u sniff4hound."],
+  };
+  const [title, detail] = messages[reason] || messages.connect;
+  document.getElementById("title").textContent = title;
+  document.getElementById("detail").textContent = detail;
+  const start = document.getElementById("start");
+  start.hidden = reason !== "service" && reason !== "ca";
+  start.addEventListener("click", () => window.sniff4houndShell.startService());
+  document.getElementById("retry").addEventListener("click", () => window.sniff4houndShell.retry());
+</script>
+</body>
+</html>

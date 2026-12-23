@@ -1,0 +1,49 @@
+{
+  "name": "sniff4hound-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Sniff4Hound desktop shell: tray icon and a locked-down window for the local Rust runtime",
+  "homepage": "https://sniff4hound.jorgelsc.dev",
+  "desktopName": "sniff4hound.desktop",
+  "main": "main.js",
+  "author": "JorgelSC Dev",
+  "license": "MIT",
+  "scripts": {
+    "dev": "env -u ELECTRON_RUN_AS_NODE electron .",
+    "test": "node --test tests/*.test.js",
+    "pack": "electron-builder --linux dir"
+  },
+  "devDependencies": {
+    "electron": "^45.0.0",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "dev.jorgelsc.sniff4hound",
+    "productName": "Sniff4Hound",
+    "executableName": "sniff4hound-desktop",
+    "directories": {
+      "output": "../dist/desktop-shell"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "offline.html",
+      "assets/**",
+      "lib/**",
+      "package.json"
+    ],
+    "linux": {
+      "target": [
+        "dir"
+      ],
+      "category": "Network",
+      "icon": "assets/icon.png"
+    },
+    "electronLanguages": [
+      "en-US",
+      "es",
+      "es-419"
+    ],
+    "compression": "maximum"
+  }
+}

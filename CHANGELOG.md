@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Comienza la migración del runtime a Rust (`rust/`) con `wsbuilder` 0.1.1 como única dependencia. Fase 1: HTTPS con TLS 1.3 y una CA local persistente, autenticación por código de seguridad con backoff (mismo contrato que Python), consola Vue servida desde disco con CSP, y `/publicca`, `/api/auth/session`, `/api/hello`, `/api/echo`, `/api/endpoints/` y `/api/migration/status`. Las rutas `/api/*` aún sin portar responden 501. Ver `docs/rust-migration.md`.
+- Nuevo shell de escritorio delgado (`desktop-shell/`): icono en el menú y en la bandeja con control del servicio, y una ventana bloqueada sobre la consola HTTPS local que fija la CA del runtime e inyecta el código de seguridad. No corre como root y mantiene el sandbox de Chromium.
+- Paquetes `sniff4hound` (runtime Rust, servicio systemd endurecido, regla polkit para el grupo `sniff4hound`) y `sniff4hound-desktop`, junto con un repositorio APT firmado en `https://sniff4hound.jorgelsc.dev/apt` (suites `stable` y `next`) e `install.sh`, que lo configura una vez. Después basta `sudo apt update && sudo apt upgrade`. El workflow `rust.yml` publica cada push a `main` en `next`.
+
 - Mitigado el bloqueo del escritorio por retransmisiones QUIC sobredimensionadas en `wsbuilder` 1.3.0: Electron usa HTTPS/TCP por defecto y HTTP/3 solo se activa explícitamente con `SNIFF4HOUND_DESKTOP_HTTP3=1`, hasta que upstream publique una corrección con fragmentación segura y fallback.
 - Fixed dashboard capture feedback over QUIC: TCP and UDP traffic on the actual runtime port is excluded before parsing or queueing, including fallback ports. TCP payload sizes and observed port states now use L4 bytes and flags, empty SYNs no longer invent session banners, and DNS/service attribution no longer creates ephemeral client services.
 - Fixed authenticated desktop control of normal remote sensors, including WebSocket tickets. A valid credential remains usable after an IP failure lockout; invalid domain queries and unknown monitor IDs return 400.

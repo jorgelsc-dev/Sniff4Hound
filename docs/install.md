@@ -1,0 +1,102 @@
+# Instalar con APT
+
+Sniff4Hound publica un repositorio APT firmado en
+`https://sniff4hound.jorgelsc.dev/apt`. Un script lo configura una vez; después
+las actualizaciones llegan con `apt` como cualquier otro paquete.
+
+## Instalación
+
+```bash
+curl -fsSL https://sniff4hound.jorgelsc.dev/install.sh | sudo sh
+```
+
+El script:
+
+1. descarga la clave del repositorio y comprueba su huella (fijada en el propio
+   `install.sh` al publicarse) en `/usr/share/keyrings/sniff4hound-archive-keyring.gpg`;
+2. escribe `/etc/apt/sources.list.d/sniff4hound.sources` (formato deb822, con `Signed-By`);
+3. ejecuta `apt-get update` e instala `sniff4hound`;
+4. instala también `sniff4hound-desktop` si la máquina tiene entorno gráfico;
+5. añade tu usuario al grupo `sniff4hound` (lee el código de seguridad y controla
+   el servicio desde la bandeja). Cierra sesión y vuelve a entrar para que se aplique.
+
+Opciones: `--channel stable|next`, `--desktop`, `--no-desktop`, `--no-install`,
+`--uninstall`, `--yes`. Se pasan tras `sh -s --`:
+
+```bash
+curl -fsSL https://sniff4hound.jorgelsc.dev/install.sh | sudo sh -s -- --channel next
+```
+
+## Actualizar
+
+```bash
+sudo apt update && sudo apt upgrade
+```
+
+El paquete reinicia el servicio con el binario nuevo. Tus datos en
+`/var/lib/sniff4hound` (CA local y bases de datos) se conservan.
+
+## Canales
+
+| Suite | Contenido |
+| --- | --- |
+| `next` | Cada push a `main` del runtime Rust (`1.0.0~next.<fecha>`). Vista previa de la migración, todavía sin todas las vistas. |
+| `stable` | Releases `v*` del runtime Rust, a partir de `1.0.0`. Vacía hasta completar la migración (ver [Migración a Rust](rust-migration.md)). |
+
+Para cambiar de canal, vuelve a ejecutar el script con `--channel`.
+
+## Paquetes
+
+- **`sniff4hound`**: binario Rust (`/usr/bin/sniff4hound`), consola web en
+  `/usr/share/sniff4hound/web`, servicio `sniff4hound.service` y ajustes en
+  `/etc/default/sniff4hound`. Sirve la consola por HTTPS (TLS 1.3) en
+  `https://127.0.0.1:45678/` con una CA local (`/var/lib/sniff4hound/tls/ca.pem`).
+- **`sniff4hound-desktop`**: shell Electron que solo hace de cliente. Pone el
+  icono en el menú y en la bandeja (iniciar, detener y reiniciar el servicio)
+  y abre una ventana bloqueada contra la consola local. Confía únicamente en
+  la CA del runtime y añade el código de seguridad a sus peticiones. No corre
+  como root.
+
+## Servicio
+
+```bash
+systemctl status sniff4hound
+journalctl -u sniff4hound -f
+sudo systemctl restart sniff4hound     # tras editar /etc/default/sniff4hound
+sudo cat /var/lib/sniff4hound/security-code   # para un navegador normal
+```
+
+## Desinstalar
+
+```bash
+curl -fsSL https://sniff4hound.jorgelsc.dev/install.sh | sudo sh -s -- --uninstall
+sudo apt purge sniff4hound    # además borra /var/lib/sniff4hound
+```
+
+## Mantenimiento del repositorio
+
+- `rust.yml` construye los dos `.deb` en cada push a `main` y los publica como
+  prerelease `next-*`. Después lanza `docs-pages.yml`.
+- `docs-pages.yml` descarga los `.deb` de las releases
+  (`packaging/apt/fetch_release_debs.sh`) y genera `/apt` con
+  `packaging/apt/build_repo.sh`. Conserva las 3 versiones más recientes por
+  paquete y suite, y publica `install.sh` con la huella de la clave.
+- La firma se hace en un job aparte (`apt`): runner limpio, sin npm ni pip,
+  solo desde `main`. Usa el secret `APT_SIGNING_KEY` del entorno
+  `apt-signing` (clave privada en ASCII armor; `APT_SIGNING_PASSPHRASE` es
+  opcional). En Settings → Environments → `apt-signing`, limita las ramas de
+  despliegue a `main`. Sin el secret, el repositorio no se publica. Para crear
+  la clave:
+
+  ```bash
+  export GNUPGHOME="$(mktemp -d)"
+  gpg --batch --passphrase '' --quick-gen-key "Sniff4Hound APT <apt@sniff4hound.jorgelsc.dev>" ed25519 sign 5y
+  gpg --armor --export-secret-keys | gh secret set APT_SIGNING_KEY --env apt-signing --repo jorgelsc-dev/Sniff4Hound
+  rm -rf "$GNUPGHOME"
+  ```
+
+  Si la clave rota, la huella de `install.sh` cambia y las máquinas ya
+  configuradas deben volver a ejecutar el script.
+- GitHub Pages no acepta archivos de más de 100 MB. `packaging/deb/build.sh`
+  falla si un `.deb` pasa de 99 MB, y los paquetes Python antiguos (111 MB) no
+  entran en el repositorio.
