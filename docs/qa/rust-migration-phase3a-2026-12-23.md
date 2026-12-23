@@ -4,7 +4,7 @@ Esta fase porta la captura `AF_PACKET` y la decodificación L2–L4 con DNS, la 
 
 ## Validación ejecutada
 
-- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` y `cargo test`: 59 tests unitarios y 14 de integración, todos en verde.
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` y `cargo test`: 60 tests unitarios y 14 de integración, todos en verde.
   - Los tests unitarios decodifican tramas sintéticas: HTTP sobre TCP, ClientHello con SNI y su continuación cifrada, consulta y respuesta DNS, ARP, VLAN, LLDP, IPv4 sin capa 2 e ICMP.
   - Otros tests cubren la persistencia en cada tabla, la whitelist, los ámbitos y las exclusiones, la caché acotada, los tickets y el consumidor lento.
   - Los tests de integración cubren `/api/runtime/`, `/api/pipeline/reset`, el stream sin ticket (`auth_required` + cierre 4401), el feed no portado (404), y `ping`, `runtime_snapshot` y `get` respondidos en el stream. También cubren la difusión de `runtime_mode` y el cierre 1001 al apagar.
@@ -13,7 +13,7 @@ Esta fase porta la captura `AF_PACKET` y la decodificación L2–L4 con DNS, la 
   - Un chroot sobre un tmpfs propio supera la comprobación de la cadena de directorios, que fuera de él ve `/` como de nobody.
   - Con `persist_mode=all`, una petición HTTP y una consulta DNS producen 28 paquetes capturados y guardados.
     - Por protocolo: `http` 24, `dns` 2, `icmp` 2.
-    - 0 filas del puerto propio 45999.
+    - 0 filas del puerto propio 45999 (`own_traffic_skipped` 136 tramas).
     - Dominios `demo.example` (`http_host`, 8080) y `live.example` (`dns`, 53).
     - La ruta se guarda como `/?password=[REDACTED]`, sin la contraseña en la base ni en el stream.
   - El stream SSE recibió `session`, `welcome`, 28 `packet`, `stats_update` y 2 `runtime_mode`.
@@ -33,6 +33,47 @@ Acceptance criteria:
 PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/430
 Status: ready for review
 Validation (when fixed): test `packets::tests::register_writes_every_table` (`/login?token=[REDACTED]`) — ok; prueba en namespace: `leaked: (0,) (0,)`, 0 apariciones en el SSE
+```
+
+```text
+Title: [medium] Un atacante esquivaba la captura usando el puerto del panel
+Owner: @jorgelsc-dev
+Severity: medium — el sniffer descartaba sin decodificar cualquier trama TCP o UDP con el puerto del panel en origen o destino; un host remoto que usara ese número de puerto (p. ej. `sport 9443`) no dejaba rastro (Python hacía lo mismo)
+Evidence:
+- revisión de seguridad automática del commit 5291209: `Sniffer::is_dashboard_port` en rust/src/sniffer.rs solo comparaba puertos
+Acceptance criteria:
+- solo se omite TCP cuyo extremo en el puerto del panel es una IP de este host; el resto se captura
+- el snapshot cuenta las tramas omitidas (`own_traffic_skipped`)
+PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/430
+Status: ready for review
+Validation (when fixed): test `sniffer::tests::dashboard_traffic_is_skipped` (tráfico local omitido en ambos sentidos, puerto remoto capturado) — ok; prueba en namespace: 0 filas del puerto 45999, 136 tramas omitidas, 28 paquetes guardados
+```
+
+```text
+Title: [medium] Una trama Ethernet podía decodificarse como IPv6 sin capa 2
+Owner: @jorgelsc-dev
+Severity: medium — `looks_like_raw_ipv6` aceptaba cualquier trama de ≥ 40 bytes cuyo primer nibble fuese 6; una MAC destino `6x:…` hacía leer la trama como IPv6 y falsear direcciones, puertos y la omisión del panel
+Evidence:
+- revisión de seguridad automática del commit 5291209: rust/src/decode.rs `looks_like_raw_ipv6`
+Acceptance criteria:
+- el tipo de enlace sale de `/sys/class/net/<iface>/type` (`ARPHRD_*`), no de los bytes; en Ethernet nunca se prueba IP sin capa 2
+- con tipo desconocido, IPv6 sin capa 2 exige que la longitud del payload cuadre con la trama
+PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/430
+Status: ready for review
+Validation (when fixed): test `decode::tests::link_type_decides_raw_ip` (MAC `60:…` en Ethernet sigue siendo Ethernet) — ok
+```
+
+```text
+Title: [low] CodeQL: posible acceso a puntero inválido en getifaddrs
+Owner: @jorgelsc-dev
+Severity: low — `local_addresses` partía de un puntero nulo que solo `getifaddrs` rellena; CodeQL (`rust/access-invalid-pointer`) no ve esa escritura y marcó la desreferencia (alerta high en el PR)
+Evidence:
+- check CodeQL de #430: rust/src/netutil.rs:198 "Access of invalid pointer"
+Acceptance criteria:
+- la lista se lee de un `MaybeUninit` solo si la llamada tiene éxito y se libera solo si no es nula; CodeQL sin alertas nuevas
+PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/430
+Status: ready for review
+Validation (when fixed): `cargo test --locked` — ok; CodeQL del PR pendiente de la nueva ejecución
 ```
 
 ```text

@@ -185,14 +185,16 @@ const AF_INET6: u16 = 10;
 /// a packet's direction (inbound, outbound, local).
 pub fn local_addresses() -> HashSet<String> {
     let mut out: HashSet<String> = ["127.0.0.1", "::1"].iter().map(|s| s.to_string()).collect();
-    let mut list: *mut IfAddrs = std::ptr::null_mut();
-    // SAFETY: getifaddrs fills `list` with a linked list we only read and
-    // then release with freeifaddrs; each `addr` points at a sockaddr whose
-    // family says how long it is.
+    let mut slot = std::mem::MaybeUninit::<*mut IfAddrs>::uninit();
+    // SAFETY: getifaddrs fills `slot` with a linked list we only read and
+    // then release with freeifaddrs; it is read only once the call
+    // succeeds. Each `addr` points at a sockaddr whose family says how long
+    // it is.
     unsafe {
-        if getifaddrs(&mut list) != 0 {
+        if getifaddrs(slot.as_mut_ptr()) != 0 {
             return out;
         }
+        let list = slot.assume_init();
         let mut cursor = list;
         while !cursor.is_null() {
             let entry = &*cursor;
@@ -212,7 +214,9 @@ pub fn local_addresses() -> HashSet<String> {
             }
             cursor = entry.next;
         }
-        freeifaddrs(list);
+        if !list.is_null() {
+            freeifaddrs(list);
+        }
     }
     out
 }

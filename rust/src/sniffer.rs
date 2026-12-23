@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::net::IpAddr;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -18,7 +18,7 @@ use wsbuilder::sqlite::Value;
 use wsbuilder::{obj, Json};
 
 use crate::capture::{CaptureSocket, Options as CaptureOptions};
-use crate::decode::{frame_ports, Decoder, Packet};
+use crate::decode::{frame_endpoints, Decoder, LinkType, Packet};
 use crate::error::py_str;
 use crate::netutil::{self, Network};
 use crate::packets::{self, Tag};
@@ -453,6 +453,8 @@ pub struct Sniffer {
     pipeline: Mutex<PipelineCounters>,
     filters: Mutex<Option<Arc<Filters>>>,
     last_stats: Mutex<Option<Instant>>,
+    /// Frames of the console's own connections, never decoded.
+    own_skipped: AtomicU64,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -502,6 +504,7 @@ impl Sniffer {
             pipeline: Mutex::new(PipelineCounters::default()),
             filters: Mutex::new(None),
             last_stats: Mutex::new(None),
+            own_skipped: AtomicU64::new(0),
         }
     }
 
@@ -614,6 +617,7 @@ impl Sniffer {
             "packets_stored" => s.packets_stored,
             "detection_metrics" => Self::detection_metrics(&s),
             "packets_unparseable" => s.unparseable,
+            "own_traffic_skipped" => self.own_skipped.load(Ordering::Relaxed),
             "unparseable_by_interface" => map_json(&s.unparseable_by_interface),
             "last_unparseable_at" => s.last_unparseable_at.as_str(),
             "started_at" => s.started_at.as_str(),
@@ -846,6 +850,7 @@ impl Sniffer {
         lock(&self.state)
             .ready
             .insert(interface.to_string(), generation);
+        let link = LinkType::of_interface(interface);
         let mut buf = vec![0u8; self.options.capture.buffer_bytes.max(65_536)];
         let mut consecutive = 0u32;
         'capture: while !stop.load(Ordering::SeqCst) {
@@ -853,7 +858,7 @@ impl Sniffer {
                 Ok(None) => consecutive = 0,
                 Ok(Some(n)) => {
                     consecutive = 0;
-                    self.handle_frame(&buf[..n], interface, cache);
+                    self.handle_frame(&buf[..n], link, interface, cache);
                 }
                 Err(err) => {
                     if stop.load(Ordering::SeqCst) {
@@ -896,34 +901,46 @@ impl Sniffer {
         self.worker_exited(interface, generation, stop, alive);
     }
 
-    fn is_dashboard_port(&self, src: i64, dst: i64) -> bool {
+    /// The console's own traffic: TCP where the endpoint on the dashboard
+    /// port is this host. A remote peer that merely uses that port number
+    /// is still captured, so it cannot hide behind it.
+    fn is_own_dashboard(&self, tcp: bool, src: (&str, i64), dst: (&str, i64)) -> bool {
         let port = self.options.dashboard_port as i64;
-        port != 0 && (src == port || dst == port)
+        port != 0
+            && tcp
+            && ((src.1 == port && self.decoder.is_local(src.0))
+                || (dst.1 == port && self.decoder.is_local(dst.0)))
     }
 
     /// Decodes one frame and queues it; the console's own traffic is
     /// skipped before decoding.
-    pub fn handle_frame(&self, data: &[u8], interface: &str, cache: &PacketCache) {
+    pub fn handle_frame(&self, data: &[u8], link: LinkType, interface: &str, cache: &PacketCache) {
         if data.is_empty() {
             return;
         }
-        if let Some((src, dst)) = frame_ports(data) {
-            if self.is_dashboard_port(src as i64, dst as i64) {
+        if let Some(e) = frame_endpoints(data, link) {
+            let src = (e.src.as_str(), e.src_port as i64);
+            let dst = (e.dst.as_str(), e.dst_port as i64);
+            if self.is_own_dashboard(e.tcp, src, dst) {
+                self.own_skipped.fetch_add(1, Ordering::Relaxed);
                 return;
             }
         }
         let now = utc_now();
         let parsed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            self.decoder.parse(data, interface, &now)
+            self.decoder.parse(data, link, interface, &now)
         }));
         let packet = match parsed {
             Ok(Some(packet)) => packet,
             Ok(None) => self.unparseable(data, interface, &now, "frame too short to parse"),
             Err(_) => self.unparseable(data, interface, &now, "decoder failure"),
         };
-        if matches!(packet.transport.as_str(), "tcp" | "udp")
-            && self.is_dashboard_port(packet.src_port, packet.dst_port)
-        {
+        if self.is_own_dashboard(
+            packet.transport == "tcp",
+            (&packet.src_ip, packet.src_port),
+            (&packet.dst_ip, packet.dst_port),
+        ) {
+            self.own_skipped.fetch_add(1, Ordering::Relaxed);
             return;
         }
         if cache.is_closed() {
@@ -1067,7 +1084,7 @@ impl Sniffer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::decode::tests::{dns_query, tcp_frame, udp_frame};
+    use crate::decode::tests::{dns_query, tcp_frame, tcp_frame_between, udp_frame};
 
     fn sniffer(store: &Store) -> Arc<Sniffer> {
         let mut options = SnifferOptions::from_env(45678);
@@ -1076,7 +1093,9 @@ mod tests {
     }
 
     fn packet(s: &Sniffer, frame: &[u8]) -> Packet {
-        s.decoder.parse(frame, "lo", "now").unwrap()
+        s.decoder
+            .parse(frame, LinkType::Ethernet, "lo", "now")
+            .unwrap()
     }
 
     #[test]
@@ -1161,19 +1180,27 @@ mod tests {
         let store = Store::memory();
         let s = sniffer(&store);
         let cache = PacketCache::new(10);
-        s.handle_frame(
-            &tcp_frame(51000, 45678, 0x18, b"GET / HTTP/1.1\r\n\r\n"),
-            "lo",
-            &cache,
-        );
+        let get = b"GET / HTTP/1.1\r\n\r\n";
+        let eth = LinkType::Ethernet;
+        // Console traffic, both directions: this host owns the port.
+        let (local, peer) = ([127, 0, 0, 1], [10, 9, 9, 9]);
+        let inbound = tcp_frame_between(peer, local, 51000, 45678, 0x18, get);
+        let outbound = tcp_frame_between(local, peer, 45678, 51000, 0x18, get);
+        s.handle_frame(&inbound, eth, "lo", &cache);
+        s.handle_frame(&outbound, eth, "lo", &cache);
         assert_eq!(cache.stats().2, 0);
-        s.handle_frame(
-            &tcp_frame(51000, 80, 0x18, b"GET / HTTP/1.1\r\n\r\n"),
-            "lo",
-            &cache,
-        );
-        s.handle_frame(&[1, 2, 3], "lo", &cache);
+        let skipped = s
+            .snapshot()
+            .get("own_traffic_skipped")
+            .and_then(Json::as_i64);
+        assert_eq!(skipped, Some(2));
+        // A remote peer using the dashboard port number is still captured.
+        s.handle_frame(&tcp_frame(45678, 80, 0x18, get), eth, "lo", &cache);
+        s.handle_frame(&tcp_frame(51000, 45678, 0x18, get), eth, "lo", &cache);
         assert_eq!(cache.stats().2, 2);
+        s.handle_frame(&tcp_frame(51000, 80, 0x18, get), eth, "lo", &cache);
+        s.handle_frame(&[1, 2, 3], eth, "lo", &cache);
+        assert_eq!(cache.stats().2, 4);
         assert_eq!(
             s.snapshot()
                 .get("packets_unparseable")

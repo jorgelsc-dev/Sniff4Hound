@@ -778,6 +778,65 @@ fn dns_summary(prefix: &str, msg: &DnsMessage) -> String {
 
 // ---------------------------------------------------------------- decoder
 
+/// What the capture socket puts in front of the IP header. It is read from
+/// the interface (`/sys/class/net/<name>/type`), never guessed from the
+/// frame bytes, so a crafted Ethernet frame cannot pass as raw IP.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkType {
+    /// Ethernet header (`ARPHRD_ETHER`, and `ARPHRD_LOOPBACK` on Linux).
+    Ethernet,
+    /// No link layer: tun, PPP, IP-in-IP and SIT tunnels, `rawip`.
+    RawIp,
+    /// Interface type unknown: decide from the frame, strictly.
+    Unknown,
+}
+
+impl LinkType {
+    pub fn from_arphrd(kind: u32) -> LinkType {
+        match kind {
+            1 | 772 => LinkType::Ethernet,
+            512 | 519 | 768 | 769 | 776 | 65534 => LinkType::RawIp,
+            _ => LinkType::Unknown,
+        }
+    }
+
+    pub fn of_interface(name: &str) -> LinkType {
+        if name.is_empty() || name.contains('/') || name.starts_with('.') {
+            return LinkType::Unknown;
+        }
+        std::fs::read_to_string(format!("/sys/class/net/{name}/type"))
+            .ok()
+            .and_then(|text| text.trim().parse::<u32>().ok())
+            .map_or(LinkType::Unknown, LinkType::from_arphrd)
+    }
+
+    /// The IP version of a frame with no link layer, or `None` to decode
+    /// it as Ethernet.
+    fn raw_ip_version(self, d: &[u8]) -> Option<u8> {
+        match self {
+            LinkType::Ethernet => None,
+            LinkType::RawIp => match d.first().map(|b| b >> 4) {
+                Some(6) => Some(6),
+                Some(_) => Some(4),
+                None => None,
+            },
+            LinkType::Unknown if looks_like_raw_ipv4(d) => Some(4),
+            LinkType::Unknown if looks_like_raw_ipv6(d) => Some(6),
+            LinkType::Unknown => None,
+        }
+    }
+}
+
+/// The transport endpoints of a frame, read from the headers alone.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Endpoints {
+    pub tcp: bool,
+    pub src: String,
+    pub src_port: u16,
+    pub dst: String,
+    pub dst_port: u16,
+}
+
 /// Shared by every capture thread: the host's addresses (for direction)
 /// and the TCP flows already seen carrying TLS.
 pub struct Decoder {
@@ -786,6 +845,11 @@ pub struct Decoder {
 }
 
 impl Decoder {
+    /// Whether `ip` is one of this host's addresses.
+    pub fn is_local(&self, ip: &str) -> bool {
+        self.local_ips.contains(ip)
+    }
+
     pub fn new(local_ips: HashSet<String>) -> Decoder {
         Decoder {
             local_ips,
@@ -794,21 +858,24 @@ impl Decoder {
     }
 
     /// Python `parse_packet`; `None` only for an empty or sub-Ethernet frame.
-    pub fn parse(&self, data: &[u8], interface: &str, now: &str) -> Option<Packet> {
+    pub fn parse(&self, data: &[u8], link: LinkType, interface: &str, now: &str) -> Option<Packet> {
         if data.is_empty() {
             return None;
         }
-        if looks_like_raw_ipv4(data) {
-            let mut packet = Packet::new(now, interface, data, data);
-            packet.eth_type = ETHERTYPE_IPV4 as i64;
-            self.parse_ipv4(&mut packet, data);
-            return Some(self.finalize(packet));
-        }
-        if looks_like_raw_ipv6(data) {
-            let mut packet = Packet::new(now, interface, data, data);
-            packet.eth_type = ETHERTYPE_IPV6 as i64;
-            self.parse_ipv6(&mut packet, data);
-            return Some(self.finalize(packet));
+        match link.raw_ip_version(data) {
+            Some(6) => {
+                let mut packet = Packet::new(now, interface, data, data);
+                packet.eth_type = ETHERTYPE_IPV6 as i64;
+                self.parse_ipv6(&mut packet, data);
+                return Some(self.finalize(packet));
+            }
+            Some(_) => {
+                let mut packet = Packet::new(now, interface, data, data);
+                packet.eth_type = ETHERTYPE_IPV4 as i64;
+                self.parse_ipv4(&mut packet, data);
+                return Some(self.finalize(packet));
+            }
+            None => {}
         }
         if data.len() < 14 {
             return None;
@@ -1701,15 +1768,17 @@ fn looks_like_raw_ipv4(d: &[u8]) -> bool {
     ipv4_checksum_ok(&d[..ihl])
 }
 
+/// A raw IPv6 header whose payload length is exactly what follows it: an
+/// Ethernet frame only matches by chance in its MAC and EtherType bytes.
 fn looks_like_raw_ipv6(d: &[u8]) -> bool {
-    d.len() >= 40 && d[0] >> 4 == 6
+    d.len() >= 40 && d[0] >> 4 == 6 && be16(d, 4) as usize == d.len() - 40
 }
 
-/// The transport ports of a frame, read from the headers alone, so the
+/// The transport endpoints of a frame, read from the headers alone, so the
 /// console's own traffic is skipped before it is decoded (Python
 /// `_is_own_dashboard_frame`).
-pub fn frame_ports(d: &[u8]) -> Option<(u16, u16)> {
-    let payload = if looks_like_raw_ipv4(d) || looks_like_raw_ipv6(d) {
+pub fn frame_endpoints(d: &[u8], link: LinkType) -> Option<Endpoints> {
+    let payload = if link.raw_ip_version(d).is_some() {
         d
     } else {
         if d.len() < 14 {
@@ -1726,19 +1795,30 @@ pub fn frame_ports(d: &[u8]) -> Option<(u16, u16)> {
         }
         &d[offset..]
     };
-    let (proto, body) = if payload.len() >= 20 && payload[0] >> 4 == 4 {
+    let (proto, body, src, dst) = if payload.len() >= 20 && payload[0] >> 4 == 4 {
         let ihl = ((payload[0] & 15) as usize) * 4;
         if ihl < 20 || ihl > payload.len() || be16(payload, 6) & 0x1FFF != 0 {
             return None;
         }
-        (payload[9], &payload[ihl..])
+        (
+            payload[9],
+            &payload[ihl..],
+            ipv4(&payload[12..16]),
+            ipv4(&payload[16..20]),
+        )
     } else if payload.len() >= 40 && payload[0] >> 4 == 6 {
         let (next, body, _) = unwrap_ipv6(payload);
-        (next?, body)
+        (next?, body, ipv6(&payload[8..24]), ipv6(&payload[24..40]))
     } else {
         return None;
     };
-    ((proto == 6 || proto == 17) && body.len() >= 4).then(|| (be16(body, 0), be16(body, 2)))
+    ((proto == 6 || proto == 17) && body.len() >= 4).then(|| Endpoints {
+        tcp: proto == 6,
+        src,
+        src_port: be16(body, 0),
+        dst,
+        dst_port: be16(body, 2),
+    })
 }
 
 #[cfg(test)]
@@ -1773,13 +1853,31 @@ pub mod tests {
     }
 
     pub fn tcp_frame(src_port: u16, dst_port: u16, flags: u8, payload: &[u8]) -> Vec<u8> {
+        tcp_frame_between(
+            [10, 0, 0, 2],
+            [93, 184, 216, 34],
+            src_port,
+            dst_port,
+            flags,
+            payload,
+        )
+    }
+
+    pub fn tcp_frame_between(
+        src: [u8; 4],
+        dst: [u8; 4],
+        src_port: u16,
+        dst_port: u16,
+        flags: u8,
+        payload: &[u8],
+    ) -> Vec<u8> {
         let mut tcp = vec![0u8; 20];
         tcp[0..2].copy_from_slice(&src_port.to_be_bytes());
         tcp[2..4].copy_from_slice(&dst_port.to_be_bytes());
         tcp[12] = 5 << 4;
         tcp[13] = flags;
         tcp.extend_from_slice(payload);
-        let mut ip = ipv4_header(6, [10, 0, 0, 2], [93, 184, 216, 34], tcp.len());
+        let mut ip = ipv4_header(6, src, dst, tcp.len());
         ip.extend_from_slice(&tcp);
         ethernet(ETHERTYPE_IPV4, &ip)
     }
@@ -1817,7 +1915,9 @@ pub mod tests {
             0x18,
             b"GET /admin?x=1 HTTP/1.1\r\nHost: Example.COM\r\nUser-Agent: t\r\n\r\n",
         );
-        let p = decoder().parse(&frame, "eth0", "now").unwrap();
+        let p = decoder()
+            .parse(&frame, LinkType::Ethernet, "eth0", "now")
+            .unwrap();
         assert_eq!(p.proto, "http");
         assert_eq!(p.transport, "tcp");
         assert_eq!(
@@ -1857,7 +1957,12 @@ pub mod tests {
         hello.extend_from_slice(&ext);
         let d = decoder();
         let p = d
-            .parse(&tcp_frame(51001, 443, 0x18, &hello), "eth0", "now")
+            .parse(
+                &tcp_frame(51001, 443, 0x18, &hello),
+                LinkType::Ethernet,
+                "eth0",
+                "now",
+            )
             .unwrap();
         assert_eq!(p.proto, "tls");
         assert_eq!(p.domain, "secure.example.org");
@@ -1867,6 +1972,7 @@ pub mod tests {
         let p2 = d
             .parse(
                 &tcp_frame(51001, 443, 0x10, b"this looks printable enough to pass"),
+                LinkType::Ethernet,
                 "eth0",
                 "now",
             )
@@ -1880,6 +1986,7 @@ pub mod tests {
         let p = decoder()
             .parse(
                 &udp_frame(40000, 53, &dns_query("www.Example.com")),
+                LinkType::Ethernet,
                 "eth0",
                 "now",
             )
@@ -1897,7 +2004,12 @@ pub mod tests {
         reply[7] = 1; // ancount
         reply.extend_from_slice(&[0xC0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 1, 2, 3, 4]);
         let p = decoder()
-            .parse(&udp_frame(53, 40000, &reply), "eth0", "now")
+            .parse(
+                &udp_frame(53, 40000, &reply),
+                LinkType::Ethernet,
+                "eth0",
+                "now",
+            )
             .unwrap();
         assert_eq!(p.detail("dns_answer"), Some("1.2.3.4"));
         assert_eq!(p.detail("dns_mapping"), Some("a.io -> 1.2.3.4"));
@@ -1911,7 +2023,12 @@ pub mod tests {
         arp.extend_from_slice(&[0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0x01, 192, 168, 1, 1]);
         arp.extend_from_slice(&[0, 0, 0, 0, 0, 0, 192, 168, 1, 9]);
         let p = decoder()
-            .parse(&ethernet(ETHERTYPE_ARP, &arp), "eth0", "now")
+            .parse(
+                &ethernet(ETHERTYPE_ARP, &arp),
+                LinkType::Ethernet,
+                "eth0",
+                "now",
+            )
             .unwrap();
         assert_eq!(p.proto, "arp");
         assert_eq!(p.arp_opcode, 1);
@@ -1928,14 +2045,23 @@ pub mod tests {
         let mut tagged = inner[..12].to_vec();
         tagged.extend_from_slice(&[0x81, 0x00, 0x00, 0x0a]);
         tagged.extend_from_slice(&inner[12..]);
-        let p = decoder().parse(&tagged, "eth0", "now").unwrap();
+        let p = decoder()
+            .parse(&tagged, LinkType::Ethernet, "eth0", "now")
+            .unwrap();
         assert_eq!(p.domain, "v.lan");
 
         let p = decoder()
-            .parse(&ethernet(0x88CC, &[1, 2, 3]), "eth0", "now")
+            .parse(
+                &ethernet(0x88CC, &[1, 2, 3]),
+                LinkType::Ethernet,
+                "eth0",
+                "now",
+            )
             .unwrap();
         assert_eq!(p.proto, "lldp");
-        assert!(decoder().parse(&[1, 2, 3], "eth0", "now").is_none());
+        assert!(decoder()
+            .parse(&[1, 2, 3], LinkType::Ethernet, "eth0", "now")
+            .is_none());
     }
 
     #[test]
@@ -1943,7 +2069,9 @@ pub mod tests {
         let mut icmp = vec![8, 0, 0, 0, 0, 1, 0, 1];
         let mut ip = ipv4_header(1, [10, 0, 0, 9], [10, 0, 0, 2], icmp.len());
         ip.append(&mut icmp);
-        let p = decoder().parse(&ip, "tun0", "now").unwrap();
+        let p = decoder()
+            .parse(&ip, LinkType::RawIp, "tun0", "now")
+            .unwrap();
         assert_eq!(p.proto, "icmp");
         assert_eq!(p.summary, "ICMP echo request");
         assert_eq!(p.direction, "inbound");
@@ -1952,10 +2080,41 @@ pub mod tests {
     #[test]
     fn dashboard_ports_from_headers() {
         assert_eq!(
-            frame_ports(&tcp_frame(51000, 45678, 0x10, b"")),
-            Some((51000, 45678))
+            frame_endpoints(&tcp_frame(51000, 45678, 0x10, b""), LinkType::Ethernet),
+            Some(Endpoints {
+                tcp: true,
+                src: "10.0.0.2".into(),
+                src_port: 51000,
+                dst: "93.184.216.34".into(),
+                dst_port: 45678,
+            })
         );
-        assert_eq!(frame_ports(&ethernet(ETHERTYPE_ARP, &[0; 28])), None);
+        assert_eq!(
+            frame_endpoints(&ethernet(ETHERTYPE_ARP, &[0; 28]), LinkType::Ethernet),
+            None
+        );
+    }
+
+    #[test]
+    fn link_type_decides_raw_ip() {
+        assert_eq!(LinkType::from_arphrd(1), LinkType::Ethernet);
+        assert_eq!(LinkType::from_arphrd(772), LinkType::Ethernet);
+        assert_eq!(LinkType::from_arphrd(65534), LinkType::RawIp);
+        assert_eq!(LinkType::from_arphrd(9999), LinkType::Unknown);
+        assert_eq!(LinkType::of_interface("../etc"), LinkType::Unknown);
+        // An Ethernet frame whose destination MAC starts with 0x6_ is still
+        // Ethernet: on an Ethernet link it is never read as raw IPv6.
+        let mut frame = tcp_frame(51000, 80, 0x18, b"GET / HTTP/1.1\r\n\r\n");
+        frame[0] = 0x60;
+        let p = decoder()
+            .parse(&frame, LinkType::Ethernet, "eth0", "now")
+            .unwrap();
+        assert_eq!(p.src_ip, "10.0.0.2");
+        assert_eq!(p.dst_port, 80);
+        let p = decoder()
+            .parse(&frame, LinkType::Unknown, "eth0", "now")
+            .unwrap();
+        assert_eq!(p.dst_port, 80);
     }
 
     #[test]

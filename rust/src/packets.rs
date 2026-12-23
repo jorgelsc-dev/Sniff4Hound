@@ -497,7 +497,7 @@ pub fn record_intel(store: &Store, packet: &Packet) -> Result<(), DbError> {
 mod tests {
     use super::*;
     use crate::decode::tests::{dns_query, tcp_frame, udp_frame};
-    use crate::decode::Decoder;
+    use crate::decode::{Decoder, LinkType};
 
     fn count(store: &Store, table: &str) -> i64 {
         store.count(table).unwrap()
@@ -513,7 +513,9 @@ mod tests {
             0x18,
             b"GET /login?token=s3cr3t HTTP/1.1\r\nHost: shop.example\r\nCookie: password=hunter2\r\n\r\n",
         );
-        let packet = decoder.parse(&frame, "eth0", "now").unwrap();
+        let packet = decoder
+            .parse(&frame, LinkType::Ethernet, "eth0", "now")
+            .unwrap();
         let session = open_session(&store, "eth0").unwrap();
         let tags = base_tags(&packet);
         let row = register_packet(&store, session, &packet, &tags).unwrap();
@@ -571,6 +573,7 @@ mod tests {
         let packet = decoder
             .parse(
                 &udp_frame(40000, 53, &dns_query("x.example")),
+                LinkType::Ethernet,
                 "eth0",
                 "now",
             )
