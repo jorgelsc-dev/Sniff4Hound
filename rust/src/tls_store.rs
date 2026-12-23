@@ -54,7 +54,7 @@ pub fn load_or_create_ca(dir: &Path) -> Result<CertificateAuthority, String> {
         },
     )
     .map_err(|e| format!("no se pudo crear la CA local: {}", e.0))?;
-    fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    crate::fsutil::create_dirs(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     write_with_mode(&files.key, ca.private_key_pem().as_bytes(), 0o600)
         .map_err(|e| e.to_string())?;
     write_with_mode(&files.cert, ca.certificate_pem().as_bytes(), 0o644)

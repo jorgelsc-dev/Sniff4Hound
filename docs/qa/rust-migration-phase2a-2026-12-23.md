@@ -31,13 +31,14 @@ Evidence:
 - SQLite crea el archivo con 0666 menos el umask; el directorio de datos de un usuario no es necesariamente 0700
 - revisión de seguridad automática del primer commit de #427: una base que ya existía (las de Python son 0644) mantenía su modo
 - segunda revisión: comprobar por ruta y luego hacer chmod deja una carrera (TOCTOU) con enlaces simbólicos
+- tercera revisión: no se miraba `-journal` ni los directorios superiores
 Acceptance criteria:
 - una base nueva se crea 0600 y SQLite hereda ese modo en -wal y -shm
 - al abrir, cada archivo se abre una sola vez con O_NOFOLLOW, y las comprobaciones (archivo normal, del usuario efectivo, un solo enlace) y el chmod 0600 se hacen sobre ese descriptor; si una falla, el arranque se detiene
-- el directorio debe ser del usuario o de root. Si es propio y tiene escritura de grupo u otros (umask 002), se le quita; si es de root y la tiene (p. ej. /tmp), el arranque se detiene. Los directorios que faltan se crean 0700
+- se comprueban también `-journal` y toda la cadena de directorios canónica hasta `/`: cada uno debe ser del usuario o de root, y solo uno con sticky bit (como /tmp) puede admitir escritura de otros, y nunca el que contiene la base. Un directorio con escritura de grupo se rechaza, no se repara; los que faltan se crean 0755 sea cual sea el umask. SQLite abre la ruta canónica
 PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/427
 Status: verified
-Validation (when fixed): tests settings_persist_in_the_database y open_tightens_existing_files_and_refuses_symlinks (enlace simbólico, enlace duro, directorio 0777) — ok; copia de una base Python 0644 — pasa a 0600 con -wal/-shm en 0600
+Validation (when fixed): tests settings_persist_in_the_database y open_tightens_existing_files_and_refuses_symlinks (enlace simbólico, enlace duro, -journal enlazado, directorio 0775, creación 0755) — ok; copia de una base Python 0644 — pasa a 0600 con -wal/-shm en 0600
 ```
 
 ```text
@@ -86,5 +87,17 @@ Evidence:
 Acceptance criteria:
 - en la fase 2b, `/api/data/compact/` deja la base en auto_vacuum 2
 PR/commit: N/A — fase 2b
+Status: new
+```
+
+```text
+Title: [low] El runtime no termina con SIGTERM si su stdout es una tubería cerrada
+Owner: @jorgelsc-dev
+Severity: low — con systemd stdout va al journal y no ocurre; solo afecta a ejecuciones a mano tipo `sniff4hound serve | head`
+Evidence:
+- `timeout 3 sniff4hound serve | head -3`: tras salir head, el proceso sigue en estado Sl e ignora SIGTERM; con stdout normal, SIGTERM lo cierra (rc 0). Probablemente un println! de wsbuilder en el apagado que falla con EPIPE
+Acceptance criteria:
+- con stdout cerrado, SIGTERM termina el proceso; corregir en wsbuilder (escritura sin panic) o redirigir los avisos del runtime a stderr
+PR/commit: N/A — upstream wsbuilder 0.1.1
 Status: new
 ```

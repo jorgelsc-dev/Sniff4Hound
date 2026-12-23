@@ -10,7 +10,7 @@ const CODE: &str = "Ab3dEf7h";
 fn temp_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("s4h-it-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    sniff4hound::fsutil::create_dirs(&dir).unwrap();
     dir
 }
 

@@ -340,53 +340,64 @@ fn refuse(file: &Path, why: &str) -> std::io::Error {
     std::io::Error::other(format!("{}: {why}", file.display()))
 }
 
-/// Makes sure the database and its `-wal`/`-shm` files are private before
-/// SQLite opens them: they hold captured payloads.
+/// Every directory from `/` down to `dir` must belong to root or this user,
+/// and only a sticky directory (like `/tmp`) may be writable by others,
+/// provided what comes below it is ours or root's. Otherwise someone else
+/// could swap a file between these checks and SQLite opening it by path.
+fn check_directory_chain(dir: &Path, uid: u32) -> std::io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let ancestors: Vec<&Path> = dir.ancestors().collect();
+    for (index, current) in ancestors.iter().enumerate() {
+        let meta = std::fs::symlink_metadata(current)?;
+        if !meta.is_dir() {
+            return Err(refuse(current, "no es un directorio"));
+        }
+        if meta.uid() != uid && meta.uid() != 0 {
+            return Err(refuse(current, "pertenece a otro usuario"));
+        }
+        let writable = meta.mode() & 0o022 != 0;
+        let sticky = meta.mode() & 0o1000 != 0;
+        // index 0 is `dir` itself: it holds the files, so no exception.
+        if writable && (index == 0 || !sticky) {
+            return Err(refuse(
+                current,
+                "admite escritura de grupo u otros; quítala (chmod go-w)",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Makes sure the database and its side files (`-wal`, `-shm`, `-journal`)
+/// are private before SQLite opens them: they hold captured payloads.
+/// Returns the path to open, under the canonical directory.
 ///
-/// The directory must belong to this user or root and not be writable by
-/// group or others, so nobody else can swap a file between this check and
-/// SQLite reopening it by path. Missing directories are created 0700. Each file is opened once with `O_NOFOLLOW`,
-/// and the checks (regular file, owned by this user, a single link) and the
-/// `chmod 0600` act on that descriptor. A new database is created 0600, and
-/// SQLite gives its side files the same mode. An existing one, such as a
-/// 0644 database left by the Python runtime, is tightened to 0600.
-fn create_private(path: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+/// Missing directories are created 0755, and the whole chain is checked
+/// (see [`check_directory_chain`]). Each file is opened once with
+/// `O_NOFOLLOW`, and the checks (regular file, owned by this user, a single
+/// link) and the `chmod 0600` act on that descriptor. A new database is
+/// created 0600, and SQLite gives its side files the same mode. An existing
+/// one, such as a 0644 database left by the Python runtime, is tightened to
+/// 0600.
+fn prepare_private(path: &Path) -> std::io::Result<PathBuf> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
     let parent = match path.parent().filter(|p| !p.as_os_str().is_empty()) {
         Some(parent) => parent.to_path_buf(),
         None => PathBuf::from("."),
     };
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&parent)?;
+    let name = path
+        .file_name()
+        .ok_or_else(|| refuse(path, "falta el nombre del archivo"))?;
+    crate::fsutil::create_dirs(&parent)?;
+    let parent = std::fs::canonicalize(&parent)?;
     let uid = crate::config::effective_uid();
-    let dir = std::fs::metadata(&parent)?;
-    if dir.uid() != uid && dir.uid() != 0 {
-        return Err(refuse(
-            &parent,
-            "el directorio de la base es de otro usuario",
-        ));
-    }
-    if dir.mode() & 0o022 != 0 {
-        if dir.uid() != uid {
-            return Err(refuse(
-                &parent,
-                "el directorio de la base admite escritura de grupo u otros",
-            ));
-        }
-        // Our own directory, made group-writable by a 002 umask: drop
-        // those bits rather than refuse to start.
-        std::fs::set_permissions(
-            &parent,
-            std::fs::Permissions::from_mode(dir.mode() & 0o7755),
-        )?;
-    }
-    let mut files = vec![(path.to_path_buf(), true)];
-    for suffix in ["-wal", "-shm"] {
-        let mut name = path.as_os_str().to_owned();
-        name.push(suffix);
-        files.push((PathBuf::from(name), false));
+    check_directory_chain(&parent, uid)?;
+    let path = parent.join(name);
+    let mut files = vec![(path.clone(), true)];
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let mut side = path.as_os_str().to_owned();
+        side.push(suffix);
+        files.push((PathBuf::from(side), false));
     }
     for (file, create) in files {
         let handle = std::fs::OpenOptions::new()
@@ -415,7 +426,7 @@ fn create_private(path: &Path) -> std::io::Result<()> {
             handle.set_permissions(std::fs::Permissions::from_mode(0o600))?;
         }
     }
-    Ok(())
+    Ok(path)
 }
 
 /// Shared handle on the database (cloning is cheap).
@@ -427,10 +438,10 @@ pub struct Store {
 
 impl Store {
     pub fn open(path: &Path) -> Result<Store, String> {
+        let path = prepare_private(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let text = path
             .to_str()
             .ok_or_else(|| format!("{}: ruta no UTF-8", path.display()))?;
-        create_private(path).map_err(|e| format!("{text}: {e}"))?;
         // auto_vacuum only takes effect before the file has a header, and
         // switching to WAL writes one: so it goes first and WAL is enabled
         // here instead of by `enable_wal`. The retention sweep's incremental
@@ -448,7 +459,7 @@ impl Store {
         let db = Database::open_with(text, options).map_err(|e| format!("{text}: {e}"))?;
         let store = Store {
             db,
-            path: path.to_path_buf(),
+            path: path.clone(),
         };
         store.migrate().map_err(|e| format!("{text}: {e}"))?;
         Ok(store)
@@ -823,7 +834,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("s4h-store-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        crate::fsutil::create_dirs(&dir).unwrap();
         let db = dir.join(DB_FILE_NAME);
         std::fs::write(&db, b"").unwrap();
         std::fs::set_permissions(&db, std::fs::Permissions::from_mode(0o644)).unwrap();
@@ -837,12 +848,20 @@ mod tests {
         let hard = dir.join("hard.db");
         std::fs::hard_link(&db, &hard).unwrap();
         assert!(Store::open(&hard).is_err());
-        // Our own directory loses group/other write instead of failing.
+        // A group-writable directory is refused, not repaired.
         let shared = dir.join("shared");
         std::fs::create_dir(&shared).unwrap();
-        std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o777)).unwrap();
-        Store::open(&shared.join(DB_FILE_NAME)).unwrap();
-        assert_eq!(mode(&shared), 0o755);
+        std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o775)).unwrap();
+        assert!(Store::open(&shared.join(DB_FILE_NAME)).is_err());
+        // A rollback journal that is a symlink stops the startup too.
+        let journal = dir.join("Sniff4Hound.db-journal");
+        std::os::unix::fs::symlink("/etc/passwd", &journal).unwrap();
+        assert!(Store::open(&db).is_err());
+        std::fs::remove_file(&journal).unwrap();
+        // Missing directories are created 0755 whatever the umask.
+        let fresh = dir.join("a/b");
+        Store::open(&fresh.join(DB_FILE_NAME)).unwrap();
+        assert_eq!(mode(&fresh), 0o755);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
