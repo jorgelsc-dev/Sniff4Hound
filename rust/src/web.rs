@@ -1,4 +1,4 @@
-//! Serves the built Vue console (`desktop/frontend/dist`) from disk.
+//! Serves the built Vue console (`web/dist`) from disk.
 //!
 //! The SPA uses hash history, so only real files exist on the server: `/`
 //! maps to `index.html` and anything that does not resolve to a file under

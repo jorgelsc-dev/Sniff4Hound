@@ -1,74 +1,52 @@
 # Arquitectura
 
-## Mapa de modulos
+Sniff4Hound es un único binario Rust (`rust/`, solo `wsbuilder`), gestionado
+por systemd, más dos clientes: la consola web y un shell de escritorio
+opcional.
 
-<div class="cards">
-<div class="card"><strong>manage.py</strong><br>Arranque, puerto, token y relanzado con privilegios.</div>
-<div class="card"><strong>app.py</strong><br>SPA, API, WebSocket y controlador de runtime.</div>
-<div class="card"><strong>sniffer.py</strong><br>Captura raw y parseo de trafico.</div>
-<div class="card"><strong>honeypot.py</strong><br>Listeners emulados y respuestas activas.</div>
-<div class="card"><strong>store.py</strong><br>SQLite, snapshots y limites de retencion.</div>
-<div class="card"><strong>auth.py</strong><br>Token de sesion y JWT HS256.</div>
-</div>
+```text
+                      sniff4hound.service  (root, CAP_NET_RAW/ADMIN/BIND_SERVICE)
+┌──────────────────────────────────────────────────────────────────────────┐
+│ /usr/bin/sniff4hound                                                     │
+│   wsbuilder App ── HTTPS (TLS 1.3, h2/h1.1) en 127.0.0.1:45678           │
+│     ├─ auth: código de seguridad (Bearer) + backoff por origen           │
+│     ├─ /api/*  (contrato de docs/reference/api.md)                       │
+│     ├─ consola web estática  /usr/share/sniff4hound/web                  │
+│     └─ /publicca  (CA local, /var/lib/sniff4hound/tls)                   │
+│   store ── SQLite (ORM de wsbuilder) /var/lib/sniff4hound/sniff4hound.db │
+│   motores (fases 3–5): sniffer AF_PACKET, honeypot, monitores            │
+└──────────────────────────────────────────────────────────────────────────┘
+          ▲ HTTPS + Bearer                         ▲ HTTPS + Bearer
+          │                                        │
+   navegador (CA importada)         sniff4hound-desktop (Electron, operador)
+                                    bandeja · ventana · CA fijada
+```
 
-## Procesos y privilegios
+## Principios
 
-El modo local predeterminado (`sniff4hound`, también usado por el runtime de
-escritorio) requiere root desde el arranque. Ejecuta servidor web, base de datos,
-sniffer y honeypot en un solo proceso Python con captura embebida; no hay una
-separación de privilegios entre la API y los motores en este modo.
+- **Un proceso privilegiado y nada más.** El servicio conserva solo las
+  capacidades de red (`sniff4hound.service`, con
+  `ProtectSystem=strict` y el resto del endurecimiento). La UI nunca corre como
+  root.
+- **Sin dependencias fuera de `wsbuilder`.** HTTP, TLS, PKI, JSON, SQLite,
+  WebSocket y criptografía vienen de esa crate (`=0.1.1`). La FFI propia se
+  limita a lo imprescindible (`geteuid`).
+- **El contrato HTTP es el de siempre.** La consola Vue habla la misma API que
+  hablaba con el runtime Python. Cada ruta portada conserva su forma, y las
+  pendientes responden `501` después de autenticar.
+- **Confianza local explícita.** La CA dura 10 años y la hoja se rota en
+  memoria cada día. El shell confía únicamente en esa CA y solo para el origen
+  del runtime.
 
-Electron y su renderer conservan el usuario y la sesión gráfica del operador.
-El escritorio solicita autorización mediante el agente nativo de Polkit
-(`pkexec`) para iniciar el runtime Python como root. Los motores empiezan en
-pausa. Cerrar su pipe de vida detiene únicamente el runtime iniciado por esa
-instancia. Conectar un sensor remoto no inicia un runtime local ni solicita
-privilegios locales.
+## Módulos (`rust/src/`)
 
-`SNIFF4HOUND_CAPTURE_EMBEDDED=0` separa el servidor y el hijo de captura mediante
-IPC, pero el comando combinado sigue ejecutando ambos como root. Para un
-despliegue con web sin privilegios se usa `sniff4hound-web`, que nunca se eleva y
-requiere un `sniff4hound-capture` iniciado aparte y configurado por IPC.
+| Módulo | Responsabilidad |
+| --- | --- |
+| `config.rs` | Variables `SNIFF4HOUND_*` y rutas por defecto |
+| `auth.rs` | Código de seguridad, `/api/auth/session`, backoff |
+| `tls_store.rs` | CA persistente y opciones TLS |
+| `api.rs` | Registro de rutas; `PORTED_ENDPOINTS` |
+| `web.rs` | Consola estática, resolución segura de rutas, CSP |
 
-Consulta el [arranque y despliegue](getting-started.md), la
-[referencia del runtime](reference/runtime.md) y el
-[modelo de escritorio](https://github.com/jorgelsc-dev/Sniff4Hound/blob/main/desktop/README.md).
-
-## Flujo interno
-
-<div class="diagram">
-<div class="diagram-title">Ruta de ejecucion</div>
-<div class="diagram-stack">
-<div class="diagram-row">
-<div class="diagram-step">manage.py</div>
-<div class="diagram-arrow">-&gt;</div>
-<div class="diagram-step">app.py</div>
-<div class="diagram-note">Selecciona host, puerto y modo inicial.</div>
-</div>
-<div class="diagram-row">
-<div class="diagram-step">app.py</div>
-<div class="diagram-arrow">-&gt;</div>
-<div class="diagram-step">RuntimeController</div>
-<div class="diagram-note">Activa `sniffer` o `honeypot` y publica snapshots por WebSocket.</div>
-</div>
-<div class="diagram-row">
-<div class="diagram-step">Engine</div>
-<div class="diagram-arrow">-&gt;</div>
-<div class="diagram-step">SniffStore</div>
-<div class="diagram-note">Guarda sesiones, flows, packets, payloads, tags y config persistida.</div>
-</div>
-</div>
-</div>
-
-## Puntos clave
-
-- `RuntimeController` cambia de modo y conserva el estado en `runtime_config`.
-- `WebSocketHub` emite `packet`, `stats_update`, `runtime_mode` y mensajes de chat.
-- `SniffStore` usa SQLite con WAL y recorta tablas activas para limitar crecimiento.
-- La UI publica la API local y la documentacion de runtime desde el mismo proceso.
-
-## Ruta de lectura
-
-1. [Empezar](getting-started.md)
-2. [Ayuda](help/index.md)
-3. [Referencia](reference/index.md)
+El progreso y el orden de las fases están en
+[Migración a Rust](rust-migration.md).

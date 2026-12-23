@@ -1,7 +1,8 @@
 # Migración a Rust
 
 El runtime Python (`sniff4hound/`, unas 35.000 líneas y 114 rutas HTTP) se
-reescribe en Rust en `rust/` con una única dependencia,
+retiró del repositorio el 2026-12-23 (desde el commit `5b40f96` queda solo en el historial de git).
+Se reescribe en Rust en `rust/` con una única dependencia,
 [`wsbuilder`](https://crates.io/crates/wsbuilder) `=0.1.1`, que a su vez no
 tiene ninguna. HTTP/1.1, HTTP/2, TLS 1.3, la PKI local, WebSocket, JSON, el ORM
 SQLite y la criptografía vienen de esa crate. No se añaden más crates.
@@ -23,7 +24,7 @@ sniff4hound.service (root, capacidades de red)      sniff4hound-desktop (operado
   `ProtectSystem=strict` y el resto del endurecimiento de la unit.
 - **La consola Vue no cambia.** Ya funciona en un navegador normal: usa
   `location.origin`, hash history y `Authorization: Bearer`. Rust sirve
-  `desktop/frontend/dist`.
+  `web/dist`.
 - **Electron solo es cliente.** No arranca el backend ni corre como root.
   Recupera el sandbox de Chromium (`chrome-sandbox` 4755), que era el
   endurecimiento pendiente en `AGENTS.md`.
@@ -40,7 +41,8 @@ sniff4hound.service (root, capacidades de red)      sniff4hound-desktop (operado
 | 3 | Captura `AF_PACKET` (`sniffer.py`, `packet_pipeline.py`, decoders) y WebSocket/tiempo real | pendiente |
 | 4 | Monitores, anomalías, rulesets, historial DNS/ARP | pendiente |
 | 5 | Honeypot y listeners, stream móvil, mDNS, IA (`wsbuilder::llm`) | pendiente |
-| 6 | Paridad: retirar `sniff4hound/` y `desktop/`, publicar `v1.0.0` en `stable` | pendiente |
+| — | Retirada de Python (`sniff4hound/`, `tests/`) y del Electron antiguo (`desktop/`); la consola pasa a `web/` | hecho |
+| 6 | Paridad: publicar `v1.0.0` en `stable` | pendiente |
 
 Cada fase va en su propio PR. Cada ruta se marca en
 `rust/src/api.rs::PORTED_ENDPOINTS` y se prueba con `App::dispatch` en

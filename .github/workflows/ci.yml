@@ -1,11 +1,8 @@
 name: CI
 
-# Lint/build plus isolated Electron startup regressions (no app or root), the
-# Python dependency install, the strict docs build and the lockfile registry
-# check. The full unit suites are not run here. The backend suite took 3-5 minutes on every
-# push and pull request, so it lives in tests.yml instead: start it by hand
-# from the Actions tab (Tests -> Run workflow), or run it locally (README,
-# "Checks").
+# Web console lint, unit tests and build, the landing, the strict docs build
+# and the lockfile registry check. The Rust runtime and the desktop shell are
+# checked by rust.yml.
 
 on:
   # Push only on the long-lived branches. Every auxiliary branch reaches main
@@ -39,23 +36,20 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: desktop/frontend
+        working-directory: web
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
           cache: npm
-          cache-dependency-path: desktop/frontend/package-lock.json
+          cache-dependency-path: web/package-lock.json
       - name: Install dependencies
         run: npm ci
       - name: Lint
         run: npm run lint
-      - name: Desktop no-undef
-        working-directory: desktop
-        run: frontend/node_modules/.bin/eslint --config eslint.config.cjs main.js preload.js lib/ splash.js --max-warnings=0
-      - name: Desktop simulated startup
-        run: node --test tests/desktop-*.test.js
+      - name: Unit tests
+        run: npm run test:unit
       - name: Build
         run: npm run build
 
@@ -82,39 +76,6 @@ jobs:
       - name: Build
         run: npm run build
 
-  # Resolves and installs the Python package the way the .deb and tests.yml do,
-  # so a dependency that cannot be fetched (e.g. a git pin to a commit that no
-  # longer exists upstream) fails the pull request instead of the first
-  # release build after the merge. No tests run here; see tests.yml.
-  python-install:
-    name: Python install (3.12)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-      - name: Upgrade pip
-        run: python -m pip install --upgrade pip
-      - name: Install project
-        run: python -m pip install .
-      - name: Check installed requirements are consistent
-        run: python -m pip check
-      # Imports the wsbuilder modules the runtime builds on (HTTP/WS server,
-      # QUIC/HTTP3, mDNS, NDJSON logs) without importing sniff4hound.app,
-      # which opens the database at import time.
-      - name: Import wsbuilder runtime modules
-        working-directory: ${{ runner.temp }}
-        run: |
-          python - <<'PY'
-          import importlib.metadata as metadata
-          from wsbuilder import App, LocalMDNSServer, NeuralNetwork, Request, Response, evaluate_errors, parse_close_payload  # noqa: F401
-          from wsbuilder.http3_server import Http3Server, alt_svc_header  # noqa: F401
-          from wsbuilder.logs import NDJSONLog  # noqa: F401
-          from wsbuilder.server import HTTPServer  # noqa: F401
-          print("wsbuilder", metadata.version("wsbuilder"))
-          PY
-
   # docs-pages.yml only runs on push to main, so a broken link or a page
   # missing from the nav used to be found after the merge. Same build here.
   docs-checks:
@@ -140,4 +101,4 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Reject non-npmjs registry hosts
-        run: python3 scripts/check_lockfile_registries.py
+        run: node scripts/check-lockfile-registries.mjs

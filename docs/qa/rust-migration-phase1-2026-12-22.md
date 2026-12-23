@@ -159,8 +159,9 @@ Evidence:
 - curl https://pypi.org/pypi/wsbuilder/json — 404
 Acceptance criteria:
 - republicar wsbuilder (Python) en PyPI o fijar la dependencia a una fuente reproducible (git+https con hash); o retirar el runtime Python al terminar la migración a Rust
-PR/commit: N/A — externo a este cambio; el último CI verde en main es 3df3ff5 (2026-10-25)
-Status: new
+PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/416 — retira el runtime Python
+Status: closed
+Validation (when fixed): grep de `pip install -e` en .github/workflows — sin resultados
 ```
 
 ## Estado tras la mezcla (2026-12-23)
@@ -168,4 +169,4 @@ Status: new
 - #412 entró en `main` como `c4f06df`. Antes de mezclar pasaron todos los checks obligatorios y CodeQL quedó en 0 alertas abiertas: la alerta `js/bad-tag-filter` del test de `offline.html` se resolvió sin expresión regular.
 - En `main`, `rust.yml` publicó la prerelease `next-202612230147-c4f06df`, con `sniff4hound` de 3,2 MB y `sniff4hound-desktop` de 89 MB.
 - `docs-pages.yml` desplegó el sitio, pero el job `apt` lo omitió porque falta `APT_SIGNING_KEY`: `/install.sh` sigue en 404. La tarjeta de la clave de firma queda con riesgo residual para @jorgelsc-dev.
-- `Package Debian` (Python) falla porque `wsbuilder==1.3.0` ya no está en PyPI. Esa tarjeta sigue en `new`.
+- `Package Debian` (Python) falla porque `wsbuilder==1.3.0` ya no está en PyPI. Esa tarjeta se cierra con #416, que retira el runtime Python.

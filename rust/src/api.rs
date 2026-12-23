@@ -1,4 +1,4 @@
-//! HTTP routes. Each one ported from `sniff4hound/app.py` keeps the Python
+//! HTTP routes. Each one ported from the retired Python `app.py` keeps its
 //! response shape; `/api/*` paths not ported yet answer `501` (after auth)
 //! so the console shows a clear error instead of a silent 404.
 

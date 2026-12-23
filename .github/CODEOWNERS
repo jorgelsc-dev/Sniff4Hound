@@ -13,12 +13,14 @@
 # Documentation and public-facing branding
 /docs/ @jorgelsc-dev
 /docs/assets/ @jorgelsc-dev
-/desktop/frontend/public/ @jorgelsc-dev
-/desktop/frontend/src/assets/ @jorgelsc-dev
+/web/public/ @jorgelsc-dev
+/web/src/assets/ @jorgelsc-dev
 
 # Application code
-/desktop/frontend/ @jorgelsc-dev
-/sniff4hound/ @jorgelsc-dev
+/web/ @jorgelsc-dev
+/rust/ @jorgelsc-dev
+/desktop-shell/ @jorgelsc-dev
+/packaging/ @jorgelsc-dev
 /scripts/ @jorgelsc-dev
 
 # Public site (landing page + published documentation)

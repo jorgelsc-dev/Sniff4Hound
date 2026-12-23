@@ -5,7 +5,7 @@
 
 <h1>Sniff4Hound</h1>
 
-<p>Captura y analisis de trafico en Python nativo con SQLite, auth por token y WebSocket en vivo.</p>
+<p>Captura y análisis de tráfico en Rust (solo wsbuilder) con SQLite, HTTPS con CA local y consola web.</p>
 
 <div class="hero-actions">
 <a class="link" href="getting-started.md"><span>Empezar</span><strong>Instalacion y arranque</strong></a>
@@ -67,4 +67,4 @@
 1. Empieza por [Empezar](getting-started.md).
 2. Revisa [Arquitectura](architecture.md) para entender el flujo.
 3. Usa [Referencia](reference/index.md) si necesitas rutas, variables o esquema.
-4. Si trabajas en la UI, valida tambien `desktop/frontend/` y el runtime `/docs`.
+4. Si trabajas en la UI, valida tambien `web/` y el runtime `/docs`.

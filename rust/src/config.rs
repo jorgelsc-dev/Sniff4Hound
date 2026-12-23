@@ -60,8 +60,8 @@ fn default_data_dir() -> PathBuf {
 fn default_web_dir() -> Option<PathBuf> {
     let candidates = [
         PathBuf::from(SYSTEM_WEB_DIR),
-        PathBuf::from("desktop/frontend/dist"),
-        PathBuf::from("../desktop/frontend/dist"),
+        PathBuf::from("web/dist"),
+        PathBuf::from("../web/dist"),
     ];
     candidates
         .into_iter()
