@@ -50,15 +50,4 @@ PR/commit: N/A — requiere una versión nueva de electron-builder o un cambio m
 Status: new
 ```
 
-```text
-Title: [high] `wsbuilder==1.3.0` ya no existe en PyPI (tarjeta de la fase 1)
-Owner: @claude-agent
-Severity: high — dejaba en rojo los jobs Python
-Evidence:
-- tarjeta original en qa/rust-migration-phase1-2026-12-22.md
-Acceptance criteria:
-- ningún workflow instala el runtime Python
-PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/416
-Status: closed — el runtime Python se retira; solo MkDocs usa Python
-Validation (when fixed): grep de `pip install -e` en .github/workflows — sin resultados
-```
+La tarjeta de fase 1 sobre `wsbuilder==1.3.0` en PyPI queda cerrada en [su documento](rust-migration-phase1-2026-12-22.md): ya ningún workflow instala el runtime Python.
