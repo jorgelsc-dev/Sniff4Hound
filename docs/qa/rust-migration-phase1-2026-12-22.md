@@ -37,8 +37,8 @@ Evidence:
 Acceptance criteria:
 - ningún .deb publicado en /apt supera 99 MB (build.sh y fetch_release_debs.sh lo comprueban)
 - runtime y escritorio van en paquetes separados (3,1 MB + 86 MB)
-PR/commit: rama feat/rust-runtime-apt (pendiente de PR)
-Status: ready for review
+PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/412 (squash c4f06df)
+Status: verified
 Validation (when fixed): packaging/deb/build.sh — 3.1M y 86M; fetch_release_debs.sh descarta 0.94.6 por tamaño
 ```
 
@@ -50,8 +50,8 @@ Evidence:
 - `trap ... EXIT` dentro de `( ... )`: bash ejecuta `npm run pack` con exec como último comando y el trap nunca se dispara
 Acceptance criteria:
 - después de build.sh, `git diff desktop-shell/package.json` está vacío
-PR/commit: rama feat/rust-runtime-apt (pendiente de PR)
-Status: ready for review
+PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/412 (squash c4f06df)
+Status: verified
 Validation (when fixed): restauración explícita tras `npm run pack` (sin trap)
 ```
 
@@ -63,8 +63,8 @@ Evidence:
 - python3 scripts/check_lockfile_registries.py desktop-shell/package-lock.json — FAIL, 284 entradas en npmmirror
 Acceptance criteria:
 - desktop-shell/.npmrc fija registry.npmjs.org y el script devuelve ok
-PR/commit: rama feat/rust-runtime-apt (pendiente de PR)
-Status: ready for review
+PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/412 (squash c4f06df)
+Status: verified
 Validation (when fixed): check_lockfile_registries.py desktop-shell/package-lock.json — ok
 ```
 
@@ -76,8 +76,8 @@ Evidence:
 - CDP sobre https://127.0.0.1:45997/: typeof window.sniff4houndShell === "object"
 Acceptance criteria:
 - en la consola https: typeof window.sniff4houndShell === "undefined"; en offline.html sigue disponible
-PR/commit: rama feat/rust-runtime-apt (pendiente de PR)
-Status: ready for review
+PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/412 (squash c4f06df)
+Status: verified
 Validation (when fixed): CDP — offline "object", consola "undefined"
 ```
 
@@ -89,8 +89,8 @@ Evidence:
 - bash -x packaging/apt/build_repo.sh ... stable=<vacío>: sale tras `grep -v '^all$'`
 Acceptance criteria:
 - una suite vacía genera Packages/Release firmados y apt la lee
-PR/commit: rama feat/rust-runtime-apt (pendiente de PR)
-Status: ready for review
+PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/412 (squash c4f06df)
+Status: verified
 Validation (when fixed): build_repo.sh stable=<vacío> next=<debs> — «stable: 0 paquetes», «next: 2 paquetes», firmado
 ```
 
@@ -130,8 +130,8 @@ Acceptance criteria:
 - la firma corre en un job propio (`apt`), sin npm ni pip y solo desde main, con el secret en el entorno `apt-signing`
 - el job `publish` une los artefactos sin checkout; solo `deploy` tiene permisos de Pages
 - la landing instala con `npm ci --ignore-scripts`
-PR/commit: rama feat/rust-runtime-apt (pendiente de PR)
-Status: ready for review
+PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/412 (squash c4f06df)
+Status: verified
 Validation (when fixed): yaml válido; landing `npm ci --ignore-scripts && npm run lint && npm run build` pasan
 Remaining risk: el entorno `apt-signing` debe limitarse a `main` en Settings (@jorgelsc-dev)
 ```
@@ -145,8 +145,8 @@ Evidence:
 Acceptance criteria:
 - publish borra public-site/apt y public-site/install.sh antes de superponer el artefacto firmado
 - publish y deploy solo corren en main y exigen que apt termine bien; apt-site solo se descarga si apt informa `built=true`, sin continue-on-error
-PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/412
-Status: ready for review
+PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/412 (squash c4f06df)
+Status: verified
 Validation (when fixed): yaml válido; revisión de las condiciones de los jobs
 ```
 
@@ -162,3 +162,10 @@ Acceptance criteria:
 PR/commit: N/A — externo a este cambio; el último CI verde en main es 3df3ff5 (2026-10-25)
 Status: new
 ```
+
+## Estado tras la mezcla (2026-12-23)
+
+- #412 entró en `main` como `c4f06df`. Antes de mezclar pasaron todos los checks obligatorios y CodeQL quedó en 0 alertas abiertas: la alerta `js/bad-tag-filter` del test de `offline.html` se resolvió sin expresión regular.
+- En `main`, `rust.yml` publicó la prerelease `next-202612230147-c4f06df`, con `sniff4hound` de 3,2 MB y `sniff4hound-desktop` de 89 MB.
+- `docs-pages.yml` desplegó el sitio, pero el job `apt` lo omitió porque falta `APT_SIGNING_KEY`: `/install.sh` sigue en 404. La tarjeta de la clave de firma queda con riesgo residual para @jorgelsc-dev.
+- `Package Debian` (Python) falla porque `wsbuilder==1.3.0` ya no está en PyPI. Esa tarjeta sigue en `new`.
