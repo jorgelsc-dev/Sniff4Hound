@@ -11,6 +11,7 @@ use crate::error::{error_response, invalid, read_json_body, required_bool, text_
 use crate::lists::{self, ListKind};
 use crate::store::{self, Store, DETECTION_IP_SCOPES};
 use crate::web::{secure, WebRoot};
+use crate::{retention, settings};
 
 /// Package version: the Debian version when built by packaging/deb/build.sh.
 pub const VERSION: &str = match option_env!("SNIFF4HOUND_BUILD_VERSION") {
@@ -85,11 +86,48 @@ pub const PORTED_ENDPOINTS: &[(&str, &str, &str)] = &[
         "/api/data/storage",
         "Database size and reclaimable space.",
     ),
+    (
+        "GET/POST",
+        "/api/data/retention",
+        "Effective retention policy; POST overrides any part (null resets).",
+    ),
+    (
+        "POST",
+        "/api/data/clear/",
+        "Clear captured data: scope monitors, honeypot, all or everything.",
+    ),
+    (
+        "POST",
+        "/api/data/compact/",
+        "Rewrite the database, reclaiming every free page.",
+    ),
+    (
+        "POST",
+        "/api/history/clear",
+        "Delete the DNS/ARP history (confirm required).",
+    ),
+    (
+        "GET/POST",
+        "/api/limits",
+        "CPU, RAM and storage limits of capture, and their live state.",
+    ),
+    ("POST", "/api/limits/reset", "Zero the limit trip counters."),
+    (
+        "GET/POST",
+        "/api/pipeline/config",
+        "Packet cache limit, processing jobs and persist mode.",
+    ),
+    (
+        "GET/POST",
+        "/api/detection/exclusions",
+        "Exclusion filter (IP type, CIDR, protocol, port) that mutes detection.",
+    ),
 ];
 
 pub struct State {
     pub auth: Auth,
     pub store: Store,
+    pub honeypot_events: std::path::PathBuf,
     pub ca_pem: String,
     pub web: Option<WebRoot>,
     pub mode: String,
@@ -271,6 +309,137 @@ fn register_store_routes(app: &mut App, state: &Arc<State>) {
     app.api(
         "/api/data/storage",
         json_route(state, |s, _r| Ok(s.store.storage_stats())),
+    );
+    register_lifecycle_routes(app, state);
+    register_settings_routes(app, state);
+}
+
+fn register_lifecycle_routes(app: &mut App, state: &Arc<State>) {
+    app.api_methods(
+        "/api/data/retention",
+        &["GET", "POST"],
+        json_route(state, |s, r| {
+            if is_post(r) {
+                return retention::set_retention_config(&s.store, &read_json_body(r)?);
+            }
+            retention::retention_config(&s.store)
+        }),
+    );
+    app.api_methods(
+        "/api/data/clear/",
+        &["POST"],
+        json_route(state, |s, r| {
+            let payload = read_json_body(r)?;
+            let scope = match text_field(&payload, "scope").trim().to_lowercase() {
+                empty if empty.is_empty() => "all".to_string(),
+                scope => scope,
+            };
+            if scope == "everything" {
+                let mut result = retention::purge_capture_data(&s.store)?;
+                result.set(
+                    "honeypot_events",
+                    retention::clear_honeypot_events(&s.honeypot_events),
+                );
+                return Ok(result);
+            }
+            // The console calls the sniffer half "monitors".
+            let scope = if scope == "monitors" {
+                "sniffer".to_string()
+            } else {
+                scope
+            };
+            if !["all", "honeypot", "sniffer"].contains(&scope.as_str()) {
+                return Err(invalid(
+                    "scope must be 'monitors', 'honeypot', 'all', or 'everything'",
+                ));
+            }
+            let mut result = retention::clear_detections(&s.store, &scope)?;
+            if scope != "sniffer" {
+                result.set(
+                    "honeypot_events",
+                    retention::clear_honeypot_events(&s.honeypot_events),
+                );
+            }
+            Ok(result)
+        }),
+    );
+    app.api_methods(
+        "/api/data/compact/",
+        &["POST"],
+        json_route(state, |s, _r| Ok(retention::compact_database(&s.store))),
+    );
+    app.api_methods(
+        "/api/history/clear",
+        &["POST"],
+        json_route(state, |s, r| {
+            let payload = read_json_body(r)?;
+            let scope = match payload.get("scope") {
+                None => "all".to_string(),
+                Some(Json::Str(scope)) => scope.trim().to_lowercase(),
+                Some(_) => String::new(),
+            };
+            if !["dns", "arp", "all"].contains(&scope.as_str()) {
+                return Err(invalid("scope must be dns, arp or all"));
+            }
+            let confirm = match payload.get("confirm") {
+                None => false,
+                Some(Json::Bool(b)) => *b,
+                Some(_) => return Err(invalid("confirm must be a boolean")),
+            };
+            if !confirm {
+                let totals = store::history_totals(&s.store)?;
+                let n = |k: &str| totals.get(k).and_then(Json::as_i64).unwrap_or(0);
+                let rows = match scope.as_str() {
+                    "dns" => n("dns_history"),
+                    "arp" => n("arp_bindings") + n("arp_events"),
+                    _ => n("dns_history") + n("arp_bindings") + n("arp_events"),
+                };
+                return Ok(obj! { "status" => "confirm_required", "scope" => scope.as_str(), "rows" => rows });
+            }
+            let deleted = retention::clear_history(&s.store, &scope)?;
+            Ok(obj! { "status" => "ok", "scope" => scope.as_str(), "deleted" => deleted })
+        }),
+    );
+}
+
+fn register_settings_routes(app: &mut App, state: &Arc<State>) {
+    app.api_methods(
+        "/api/limits",
+        &["GET", "POST"],
+        json_route(state, |s, r| {
+            if is_post(r) {
+                settings::set_limit_config(&s.store, &read_json_body(r)?)?;
+            }
+            settings::limits_response(&s.store)
+        }),
+    );
+    app.api_methods(
+        "/api/limits/reset",
+        &["POST"],
+        json_route(state, |s, _r| settings::reset_limit_counters(&s.store)),
+    );
+    app.api_methods(
+        "/api/pipeline/config",
+        &["GET", "POST"],
+        json_route(state, |s, r| {
+            if is_post(r) {
+                return settings::set_pipeline_config(&s.store, &read_json_body(r)?);
+            }
+            settings::pipeline_config(&s.store)
+        }),
+    );
+    app.api_methods(
+        "/api/detection/exclusions",
+        &["GET", "POST"],
+        json_route(state, |s, r| {
+            let filters = if is_post(r) {
+                let payload = read_json_body(r)?;
+                settings::set_exclusion_filters(&s.store, payload.get("exclusion_filters"))?
+            } else {
+                settings::exclusion_filters(&s.store)?
+            };
+            Ok(obj! { "exclusion_filters" => filters })
+        }),
     );
 }
 

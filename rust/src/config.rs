@@ -129,6 +129,11 @@ impl Config {
         }
     }
 
+    /// Honeypot event-detail database (`<data>/service_events.db`).
+    pub fn honeypot_events_path(&self) -> PathBuf {
+        self.data_dir.join(crate::retention::HONEYPOT_EVENTS_FILE)
+    }
+
     pub fn security_code_path(&self) -> PathBuf {
         self.data_dir.join("security-code")
     }

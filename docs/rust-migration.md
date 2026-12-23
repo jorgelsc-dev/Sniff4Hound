@@ -38,7 +38,8 @@ sniff4hound.service (root, capacidades de red)      sniff4hound-desktop (operado
 | --- | --- | --- |
 | 1 | Crate, HTTPS con CA persistente, código de seguridad con backoff, consola estática, `/api/auth/session`, `/publicca`, `/api/hello`, `/api/echo`, `/api/endpoints/`; paquetes `.deb`, shell Electron, repo APT e `install.sh` | hecho |
 | 2a | Persistencia en el ORM de wsbuilder (`store.rs`): esquema completo de Python sobre el mismo `Sniff4Hound.db`, `runtime_config`, contrato de errores (`error.rs`), blacklist/whitelist (`lists.rs`), ubicación declarada, ámbitos de detección, configuración del historial y `/api/data/storage` | hecho |
-| 2b | Retención, limpieza (`/api/data/clear/`, `/compact/`), límites, pipeline, exclusiones y exportación | pendiente |
+| 2b | Ciclo de vida de los datos (`retention.rs`): política de retención con barrido periódico, `/api/data/clear/`, `/compact/`, `/api/history/clear` y conversión al arrancar de bases `auto_vacuum=NONE`; ajustes de captura (`settings.rs`): límites, pipeline y exclusiones | hecho |
+| 2c | Exportación (`/api/export/*`) y logs (`/api/logs/*`): dependen de los listados de las fases 3 y 4 y del registro del runtime | pendiente |
 | 3 | Captura `AF_PACKET` (`sniffer.py`, `packet_pipeline.py`, decoders) y WebSocket/tiempo real | pendiente |
 | 4 | Monitores, anomalías, rulesets, historial DNS/ARP | pendiente |
 | 5 | Honeypot y listeners, stream móvil, mDNS, IA (`wsbuilder::llm`) | pendiente |
@@ -62,7 +63,9 @@ packaging/deb/build.sh          # dist/apt/*.deb
 Variables: `SNIFF4HOUND_HOST`, `SNIFF4HOUND_PORT` (45678),
 `SNIFF4HOUND_DATA_DIR`, `SNIFF4HOUND_WEB_DIR`, `SNIFF4HOUND_REQUIRE_AUTH`,
 `SNIFF4HOUND_SECURITY_CODE`, `SNIFF4HOUND_DB_PATH` (por defecto
-`<data>/Sniff4Hound.db`; una ruta relativa cuelga del directorio de datos).
+`<data>/Sniff4Hound.db`; una ruta relativa cuelga del directorio de datos) y
+`SNIFF4HOUND_RETENTION_DAYS` (7), `_ALERT_DAYS` (30), `_MAX_PACKETS` (200000) e
+`_INTERVAL_SECONDS` (60), que la consola puede sobrescribir.
 
 ## Decisiones
 
@@ -92,3 +95,11 @@ Variables: `SNIFF4HOUND_HOST`, `SNIFF4HOUND_PORT` (45678),
   sin lookaround ni retroreferencias). El patrón exacto de dominio/ruta que se
   guarda en `monitors` mantiene el lookaround de Python, para el motor de la
   fase 4.
+- **El barrido de retención corre en su propio hilo** cada
+  `retention_interval_seconds`, también al arrancar y aunque no haya captura.
+  En Python solo lo disparaba el hilo de captura. Aplica la ventana temporal
+  (las alertas high/critical duran `retention_alert_days`), los topes de filas,
+  la retención del historial DNS/ARP y una recuperación acotada de páginas.
+- **`/api/data/compact/` responde en línea** y no como job diferido: la consola
+  ya acepta la respuesta directa. Una base `auto_vacuum=NONE` de hasta 512 MiB
+  de datos vivos se convierte sola al arrancar, si hay sitio para la copia.

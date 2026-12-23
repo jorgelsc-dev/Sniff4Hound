@@ -379,7 +379,7 @@ fn check_directory_chain(dir: &Path, uid: u32) -> std::io::Result<()> {
 /// created 0600, and SQLite gives its side files the same mode. An existing
 /// one, such as a 0644 database left by the Python runtime, is tightened to
 /// 0600.
-fn prepare_private(path: &Path) -> std::io::Result<PathBuf> {
+pub(crate) fn prepare_private(path: &Path) -> std::io::Result<PathBuf> {
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
     let parent = match path.parent().filter(|p| !p.as_os_str().is_empty()) {
         Some(parent) => parent.to_path_buf(),
@@ -553,7 +553,7 @@ impl Store {
             .unwrap_or(0))
     }
 
-    fn pragma_int(&self, name: &str) -> i64 {
+    pub fn pragma_int(&self, name: &str) -> i64 {
         self.db
             .get_pragma(name)
             .ok()
