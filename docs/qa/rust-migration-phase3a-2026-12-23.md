@@ -1,0 +1,120 @@
+# Migración Rust, fase 3a: captura y tiempo real (2026-12-23)
+
+Esta fase porta la captura `AF_PACKET` y la decodificación L2–L4 con DNS, la línea HTTP con su Host y el SNI de TLS. También porta la caché y los jobs del pipeline, la persistencia de paquetes, el control del runtime y el canal en tiempo real SSE.
+
+## Validación ejecutada
+
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` y `cargo test`: 59 tests unitarios y 14 de integración, todos en verde.
+  - Los tests unitarios decodifican tramas sintéticas: HTTP sobre TCP, ClientHello con SNI y su continuación cifrada, consulta y respuesta DNS, ARP, VLAN, LLDP, IPv4 sin capa 2 e ICMP.
+  - Otros tests cubren la persistencia en cada tabla, la whitelist, los ámbitos y las exclusiones, la caché acotada, los tickets y el consumidor lento.
+  - Los tests de integración cubren `/api/runtime/`, `/api/pipeline/reset`, el stream sin ticket (`auth_required` + cierre 4401), el feed no portado (404), y `ping`, `runtime_snapshot` y `get` respondidos en el stream. También cubren la difusión de `runtime_mode` y el cierre 1001 al apagar.
+- Captura real sin root, con el binario release dentro de `unshare -rnm`:
+  - El namespace de red da `CAP_NET_RAW` sobre su `lo`.
+  - Un chroot sobre un tmpfs propio supera la comprobación de la cadena de directorios, que fuera de él ve `/` como de nobody.
+  - Con `persist_mode=all`, una petición HTTP y una consulta DNS producen 28 paquetes capturados y guardados.
+    - Por protocolo: `http` 24, `dns` 2, `icmp` 2.
+    - 0 filas del puerto propio 45999.
+    - Dominios `demo.example` (`http_host`, 8080) y `live.example` (`dns`, 53).
+    - La ruta se guarda como `/?password=[REDACTED]`, sin la contraseña en la base ni en el stream.
+  - El stream SSE recibió `session`, `welcome`, 28 `packet`, `stats_update` y 2 `runtime_mode`.
+  - SIGTERM con el stream abierto: rc 0 en 0,17 s, cerrando el stream con `{"code":1001}`.
+- Sin `CAP_NET_RAW`, `start` deja el sniffer `blocked` con `permission denied` por interfaz (test `start_without_privileges_reports_blocked`).
+
+## Tarjetas
+
+```text
+Title: [medium] La ruta HTTP guardaba credenciales de la query en claro
+Owner: @jorgelsc-dev
+Severity: medium — `?password=…` o `?token=…` quedaban en `packets.http_path`, en `paths` y en el evento `packet` del stream; Python redactaba el payload pero no la ruta
+Evidence:
+- prueba en namespace: `paths` contenía `/?password=hunter2` y el stream SSE lo repetía dos veces
+Acceptance criteria:
+- `http_path` y `paths.path` pasan por `redact_sensitive_text`; ninguna tabla ni evento contiene el secreto
+PR/commit: este PR (fase 3a)
+Status: ready for review
+Validation (when fixed): test `packets::tests::register_writes_every_table` (`/login?token=[REDACTED]`) — ok; prueba en namespace: `leaked: (0,) (0,)`, 0 apariciones en el SSE
+```
+
+```text
+Title: [medium] Decoders de aplicación sin portar
+Owner: @jorgelsc-dev
+Severity: medium — DHCP, SNMP, Modbus, MQTT, NBNS, syslog, TFTP, RADIUS, DNP3 y los detalles SSH/TLS/HTTP (`app_decoders.py`) se nombran por puerto, pero sin sus campos (`dhcp_hostname`, `snmp_community`, `modbus_function_code`…)
+Evidence:
+- rust/src/decode.rs solo decodifica DNS, la línea HTTP y su Host, y el SNI de TLS; Python: `_parse_dhcp`, `_parse_snmp`, `_parse_modbus`… y `app_decoders.decode`
+Acceptance criteria:
+- cada decoder portado con un test de trama sintética y sus claves en `details_json`
+PR/commit: N/A — fase 3b
+Status: new
+```
+
+```text
+Title: [medium] Feeds en tiempo real y snapshots de protocolo sin portar
+Owner: @jorgelsc-dev
+Severity: medium — las vistas que se suscriben con `?feed=` reciben 404; `subscribe_protocol_snapshot` responde `unsupported_action`; `/ws/` no existe
+Evidence:
+- rust/src/api.rs `realtime_stream` y `dispatch_action`; Python `WS_FEEDS` (protocols, ips, ports, banners, tags, targets, dashboard, analytics, map, domains, paths, ipcatalog)
+Acceptance criteria:
+- cada feed entrega `feed_subscribed` y luego sus `feed_data` con el intervalo pedido, y se prueba con App::dispatch
+PR/commit: N/A — fase 3b; dependen de los listados que también usa la fase 2c
+Status: new
+```
+
+```text
+Title: [medium] El historial DNS/ARP no se registra desde la captura
+Owner: @jorgelsc-dev
+Severity: medium — Python pasaba cada paquete por `HistoryRecorder` antes de la detección; en Rust `dns_history`, `arp_bindings` y `arp_events` no crecen
+Evidence:
+- Python `Sniffer._store_packet`: `self._history.observe(packet)`; rust/src/sniffer.rs `process` no tiene ese paso
+Acceptance criteria:
+- consultas DNS y ARP vistas aparecen agregadas en las tres tablas, respetando `/api/history/config`
+PR/commit: N/A — fase 4 (historial DNS/ARP)
+Status: new
+```
+
+```text
+Title: [low] En lo cada trama se ve dos veces (salida y entrada)
+Owner: @jorgelsc-dev
+Severity: low — igual que en Python: un socket ETH_P_ALL en `lo` recibe la copia PACKET_OUTGOING y la entrante, así que `packets_seen` y lo guardado se duplican en loopback
+Evidence:
+- prueba en namespace: una petición HTTP dio 24 segmentos `http` en `lo`
+Acceptance criteria:
+- leer `sll_pkttype` con recvfrom y descartar PACKET_OUTGOING en loopback, con un test
+PR/commit: N/A — pendiente
+Status: new
+```
+
+```text
+Title: [low] Cada consola conectada por HTTP/1.1 ocupa un worker de conexión
+Owner: @jorgelsc-dev
+Severity: low — el stream SSE mantiene su conexión; wsbuilder admite 64 workers (`max_connection_workers`), así que muchas consolas por HTTP/1.1 podrían agotar el pool. Por HTTP/2 cada stream tiene su propio hilo
+Evidence:
+- wsbuilder `server.rs` `ThreadPool::new("wsbuilder-http", 64, …)`; rust/src/realtime.rs `Stream`
+Acceptance criteria:
+- limitar las sesiones por cliente o subir `max_connection_workers` por encima de las consolas esperadas, con un test de carga
+PR/commit: N/A — pendiente
+Status: new
+```
+
+```text
+Title: [low] El tope de paquetes solo se aplica en el barrido de retención
+Owner: @jorgelsc-dev
+Severity: low — Python recortaba las tablas cada 50 paquetes (`trim_oversized_tables`); en Rust lo hace el barrido cada `retention_interval_seconds` (60), así que con `persist_mode=all` la tabla puede pasar del tope durante un intervalo
+Evidence:
+- rust/src/retention.rs `spawn_sweeper`; Python `Sniffer._store_packet`
+Acceptance criteria:
+- el pipeline pide un recorte cuando la cuenta de paquetes supera el tope, o se documenta el margen
+PR/commit: N/A — pendiente
+Status: new
+```
+
+```text
+Title: [low] Captura sin probar en una interfaz física bajo la unit de systemd
+Owner: @jorgelsc-dev
+Severity: low — se probó en el `lo` de un namespace de usuario; falta la unit real con `AmbientCapabilities=CAP_NET_RAW` en una interfaz Ethernet o Wi-Fi, con modo promiscuo
+Evidence:
+- sin sudo en la máquina de desarrollo; ver «Validación ejecutada»
+Acceptance criteria:
+- en una VM, `sudo apt install sniff4hound`, `POST /api/runtime/ {"action":"start"}`: `capture_state` es `running` en todas las interfaces y sin `errors`
+PR/commit: N/A — se hace junto con la prueba de `install.sh` en VM
+Status: new
+```

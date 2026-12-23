@@ -40,7 +40,8 @@ sniff4hound.service (root, capacidades de red)      sniff4hound-desktop (operado
 | 2a | Persistencia en el ORM de wsbuilder (`store.rs`): esquema completo de Python sobre el mismo `Sniff4Hound.db`, `runtime_config`, contrato de errores (`error.rs`), blacklist/whitelist (`lists.rs`), ubicación declarada, ámbitos de detección, configuración del historial y `/api/data/storage` | hecho |
 | 2b | Ciclo de vida de los datos (`retention.rs`): política de retención con barrido periódico, `/api/data/clear/`, `/compact/`, `/api/history/clear` y conversión al arrancar de bases `auto_vacuum=NONE`; ajustes de captura (`settings.rs`): límites, pipeline y exclusiones | hecho |
 | 2c | Exportación (`/api/export/*`) y logs (`/api/logs/*`): dependen de los listados de las fases 3 y 4 y del registro del runtime | pendiente |
-| 3 | Captura `AF_PACKET` (`sniffer.py`, `packet_pipeline.py`, decoders) y WebSocket/tiempo real | pendiente |
+| 3a | Captura `AF_PACKET` por interfaz (`capture.rs`), decodificación L2–L4 con DNS, línea HTTP + Host y SNI TLS (`decode.rs`), caché acotada y jobs de proceso con whitelist, ámbitos y exclusiones (`sniffer.rs`), persistencia de paquetes, flujos, tags, payloads y catálogos de dominios/rutas (`packets.rs`), `/api/runtime/`, `/api/pipeline/reset` y canal en tiempo real SSE con ticket (`realtime.rs`) | hecho |
+| 3b | Decoders de aplicación (DHCP, SNMP, Modbus, MQTT, NBNS, syslog, TFTP, RADIUS, DNP3, SSH/TLS/HTTP), feeds en tiempo real (`?feed=`, `subscribe_protocol_snapshot`) y `/ws/` | pendiente |
 | 4 | Monitores, anomalías, rulesets, historial DNS/ARP | pendiente |
 | 5 | Honeypot y listeners, stream móvil, mDNS, IA (`wsbuilder::llm`) | pendiente |
 | — | Retirada de Python (`sniff4hound/`, `tests/`) y del Electron antiguo (`desktop/`); la consola pasa a `web/` | hecho |
@@ -65,7 +66,18 @@ Variables: `SNIFF4HOUND_HOST`, `SNIFF4HOUND_PORT` (45678),
 `SNIFF4HOUND_SECURITY_CODE`, `SNIFF4HOUND_DB_PATH` (por defecto
 `<data>/Sniff4Hound.db`; una ruta relativa cuelga del directorio de datos) y
 `SNIFF4HOUND_RETENTION_DAYS` (7), `_ALERT_DAYS` (30), `_MAX_PACKETS` (200000) e
-`_INTERVAL_SECONDS` (60), que la consola puede sobrescribir.
+`_INTERVAL_SECONDS` (60), que la consola puede sobrescribir. Captura:
+`SNIFF4HOUND_RUNTIME_MODE` (`sniffer`), `SNIFF4HOUND_CAPTURE_AUTO_START` (0),
+`SNIFF4HOUND_CAPTURE_INTERFACES` (todas), `SNIFF4HOUND_PROMISCUOUS` (1),
+`SNIFF4HOUND_CAPTURE_BUFFER_BYTES` (524288), `SNIFF4HOUND_POLL_TIMEOUT` (0.5),
+`SNIFF4HOUND_CAPTURE_SOCKET_ERROR_LIMIT` (5),
+`SNIFF4HOUND_CAPTURE_REOPEN_ATTEMPTS` (24) y
+`SNIFF4HOUND_INTERFACE_VERIFY_SECONDS` (0.5).
+
+Para probar la captura real sin root, `unshare -rnm` da `CAP_NET_RAW` sobre el
+`lo` de un namespace propio; la comprobación de la cadena de directorios exige
+además un chroot sobre un tmpfs propio (ver
+`docs/qa/rust-migration-phase3a-2026-12-23.md`).
 
 ## Decisiones
 
@@ -100,6 +112,22 @@ Variables: `SNIFF4HOUND_HOST`, `SNIFF4HOUND_PORT` (45678),
   En Python solo lo disparaba el hilo de captura. Aplica la ventana temporal
   (las alertas high/critical duran `retention_alert_days`), los topes de filas,
   la retención del historial DNS/ARP y una recuperación acotada de páginas.
+- **Sin detección todavía**: ningún paquete es alerta, así que con
+  `persist_mode=alerts` (por defecto) solo se guardan los silenciados, como en
+  Python; con `all` se guarda todo. Los bytes crudos y el hex solo se guardan
+  para alertas, por lo que hoy nunca.
+- **Una fila de `sessions` por arranque de captura**. Python creaba una por
+  paquete guardado, porque su `session_id` siempre era 0.
+- **La ruta HTTP también se redacta** (`?password=…` → `[REDACTED]`) en
+  `packets.http_path` y en `paths`. Python solo redactaba el texto del payload.
+- **`stats_update` se limita a uno por segundo**. Python mandaba uno tras cada
+  paquete guardado.
+- **`/realtime/stream` usa un ticket de un solo uso** (15 s, ligado a la IP) o
+  el `Authorization` que añade el shell. Las acciones aún sin portar responden
+  `unsupported_action` en el stream, y un `?feed=` sin portar responde 404.
+- **Al apagar, primero se cierran los streams y la captura**, y luego se
+  espera a las conexiones: SIGTERM termina en menos de un segundo aunque
+  haya consolas conectadas.
 - **`/api/data/compact/` responde en línea** y no como job diferido: la consola
   ya acepta la respuesta directa. Una base `auto_vacuum=NONE` de hasta 512 MiB
   de datos vivos se convierte sola al arrancar, si hay sitio para la copia.

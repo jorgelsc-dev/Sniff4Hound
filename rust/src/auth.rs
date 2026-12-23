@@ -128,13 +128,18 @@ impl Auth {
     }
 
     pub fn check(&self, request: &Request) -> Decision {
+        self.check_token(request.client.ip(), request_token(request).as_deref())
+    }
+
+    /// [`Auth::check`] for a token that did not come in a header (the one
+    /// behind a realtime ticket).
+    pub fn check_token(&self, ip: IpAddr, token: Option<&str>) -> Decision {
         if !self.require_auth {
             return Decision::Allowed;
         }
-        let Some(token) = request_token(request) else {
+        let Some(token) = token else {
             return Decision::Missing;
         };
-        let ip = request.client.ip();
         if let Some(seconds) = self.retry_after(ip) {
             return Decision::RateLimited(seconds);
         }

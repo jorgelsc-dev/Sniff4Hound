@@ -6,17 +6,25 @@
 
 pub mod api;
 pub mod auth;
+pub mod capture;
 pub mod config;
+pub mod decode;
 pub mod error;
 pub mod fsutil;
 pub mod lists;
+pub mod netutil;
+pub mod packets;
+pub mod realtime;
 pub mod retention;
+pub mod runtime;
 pub mod settings;
+pub mod sniffer;
 pub mod store;
+pub mod text;
 pub mod tls_store;
 pub mod web;
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use wsbuilder::App;
 
@@ -59,6 +67,58 @@ pub fn build_app(config: &Config, code: String) -> Result<App, String> {
 
 /// [`build_app`] on an already open store (shared with the retention sweep).
 pub fn build_app_with(config: &Config, code: String, store: store::Store) -> Result<App, String> {
+    build_runtime(config, code, store).map(|(app, _)| app)
+}
+
+/// What runs beside the HTTP server: capture engines and realtime clients.
+pub struct Services {
+    state: Arc<State>,
+}
+
+impl Services {
+    /// Lets realtime `get` actions run API routes on the finished app.
+    pub fn attach(&self, app: &Arc<App>) {
+        let _ = self.state.app.set(Arc::downgrade(app));
+    }
+
+    pub fn runtime(&self) -> &Arc<runtime::Runtime> {
+        &self.state.runtime
+    }
+
+    pub fn hub(&self) -> &Arc<realtime::Hub> {
+        &self.state.hub
+    }
+
+    /// Starts the focused engine when `SNIFF4HOUND_CAPTURE_AUTO_START` is on.
+    pub fn auto_start(&self) {
+        let runtime = &self.state.runtime;
+        if runtime.auto_start() {
+            if let Err(err) = runtime.start(None) {
+                eprintln!("[sniff4hound] arranque automático: {err:?}");
+            }
+        }
+    }
+
+    /// Stops capture and ends every realtime stream.
+    pub fn shutdown(&self) {
+        self.state.hub.close_all();
+        self.state.runtime.shutdown();
+    }
+}
+
+/// Mode from `SNIFF4HOUND_RUNTIME_MODE` (or `SNIFF4HOUND_MODE`).
+fn configured_mode() -> String {
+    std::env::var("SNIFF4HOUND_RUNTIME_MODE")
+        .or_else(|_| std::env::var("SNIFF4HOUND_MODE"))
+        .unwrap_or_else(|_| "sniffer".into())
+}
+
+/// [`build_app_with`], also returning the [`Services`] to run and stop.
+pub fn build_runtime(
+    config: &Config,
+    code: String,
+    store: store::Store,
+) -> Result<(App, Services), String> {
     let ca = tls_store::load_or_create_ca(&config.tls_dir())?;
     let ca_pem = ca.certificate_pem().to_string();
     let web = match &config.web_dir {
@@ -71,16 +131,31 @@ pub fn build_app_with(config: &Config, code: String, store: store::Store) -> Res
         },
         None => None,
     };
+    let hub = Arc::new(realtime::Hub::new());
+    let sniffer = Arc::new(sniffer::Sniffer::new(
+        store.clone(),
+        Arc::clone(&hub),
+        sniffer::SnifferOptions::from_env(config.port),
+    ));
+    let runtime = Arc::new(runtime::Runtime::new(
+        store.clone(),
+        Arc::clone(&hub),
+        sniffer,
+        &configured_mode(),
+        sniffer::env_bool("SNIFF4HOUND_CAPTURE_AUTO_START", false),
+    ));
     let state = Arc::new(State {
         auth: Auth::new(code, config.require_auth),
         store,
         honeypot_events: config.honeypot_events_path(),
         ca_pem,
         web,
-        mode: "sniffer".into(),
+        runtime,
+        hub,
+        app: OnceLock::new(),
     });
     let mut app = App::new();
     app.enable_tls_with(tls_store::manager_options(config, ca))?;
     api::register(&mut app, &state);
-    Ok(app)
+    Ok((app, Services { state }))
 }

@@ -8,7 +8,7 @@ historial, en `5b40f96`). La reimplementación avanza por fases.
 
 ## Estructura
 - Python retirado: para portar, lee el original con `git show 5b40f96:sniff4hound/<archivo>.py` (114 rutas en `app.py`, el esquema en `store.py`).
-- `rust/`: runtime Rust. `api.rs` (rutas, `PORTED_ENDPOINTS`), `auth.rs` (código de 8 caracteres y backoff), `tls_store.rs` (CA persistente), `web.rs` (SPA estática y CSP), `config.rs` (env `SNIFF4HOUND_*`), `error.rs` (contrato de errores), `store.rs` (SQLite `Sniff4Hound.db`, mismo esquema que Python), `lists.rs` (blacklist/whitelist), `retention.rs` (retención y barrido, limpieza, compactación), `settings.rs` (límites, pipeline, exclusiones). Tests en `rust/tests/api.rs` con `App::dispatch`.
+- `rust/`: runtime Rust. `api.rs` (rutas, `PORTED_ENDPOINTS`), `auth.rs` (código de 8 caracteres y backoff), `tls_store.rs` (CA persistente), `web.rs` (SPA estática y CSP), `config.rs` (env `SNIFF4HOUND_*`), `error.rs` (contrato de errores), `store.rs` (SQLite `Sniff4Hound.db`, mismo esquema que Python), `lists.rs` (blacklist/whitelist), `retention.rs` (retención y barrido, limpieza, compactación), `settings.rs` (límites, pipeline, exclusiones), `capture.rs` (AF_PACKET por FFI), `decode.rs` (tramas → `Packet`), `sniffer.rs` (motor y pipeline), `packets.rs` (persistencia de paquetes), `runtime.rs` (modo/motores/interfaces), `realtime.rs` (hub, tickets, SSE), `netutil.rs`, `text.rs`. Tests en `rust/tests/api.rs` con `App::dispatch`.
 - `web/`: SPA Vue que sirve Rust (hash history, `location.origin`, Bearer). Antes estaba en `desktop/frontend/`.
 - `rust/data/`: catálogos JSON empaquetados (monitores, reglas, registro IP, fabricantes MAC, PSL).
 - `desktop-shell/`: Electron delgado para Rust (bandeja, ventana, pinning de la CA e inyección del Bearer). `lib/runtime.js` es lógica pura con tests.
@@ -20,6 +20,7 @@ historial, en `5b40f96`). La reimplementación avanza por fases.
 - Runtime local: `SNIFF4HOUND_DATA_DIR=/tmp/s4h SNIFF4HOUND_PORT=45999 cargo run -- serve`; después `curl --cacert /tmp/s4h/tls/ca.pem https://127.0.0.1:45999/api/health`.
 - Shell: `cd desktop-shell && npm ci && npm test`. Para abrirlo, `SNIFF4HOUND_DATA_DIR=... SNIFF4HOUND_PORT=... npm run dev`. `npm ci` no descarga el binario de Electron (npm 12 bloquea install scripts); Usa `npm rebuild electron` o un Electron ya instalado.
 - Para verificarlo por CDP, usa `SNIFF4HOUND_DESKTOP_DEBUG_PORT=9224`.
+- Captura real sin sudo: `unshare -rnm` (CAP_NET_RAW en el `lo` del namespace) más un chroot sobre tmpfs, porque la cadena de directorios de la base no puede incluir dirs de "nobody". Receta en `docs/qa/rust-migration-phase3a-2026-12-23.md`.
 - Paquetes: `packaging/deb/build.sh` genera `dist/apt/` (`SKIP_FRONTEND=1` reutiliza `dist/`).
 - Repo APT de prueba: `ALLOW_UNSIGNED=1` o una clave desechable con `APT_SIGNING_KEY`, más `APT_CONFIG` para un apt aislado.
 - Web: `cd web && npm ci && npm test && npm run build`.
@@ -27,6 +28,7 @@ historial, en `5b40f96`). La reimplementación avanza por fases.
 
 ## Decisiones
 - El barrido de retención es un hilo propio (`spawn_sweeper` en `main.rs`), no depende de la captura.
+- Sin detección aún: con `persist_mode=alerts` solo se guardan paquetes silenciados. Una fila de `sessions` por arranque de captura (Python creaba una por paquete). `main.rs` cierra streams y captura al recibir la señal, antes de esperar conexiones.
 - Errores con forma Python (`code`). Durante el bloqueo de auth se rechaza también el código correcto (Python lo aceptaba).
 - Solo `wsbuilder` en Rust, fijado `=0.1.1`. Nada de libc ni de otras crates: FFI mínima con `extern "C"` (geteuid).
 - Runtime: servicio systemd como root con capacidades mínimas. Escucha HTTPS en 127.0.0.1:45678 (`/etc/default/sniff4hound`).
@@ -37,5 +39,5 @@ historial, en `5b40f96`). La reimplementación avanza por fases.
 
 ## Pendientes
 - Crear el secret `APT_SIGNING_KEY` en el entorno `apt-signing`, limitado a `main` (ver `docs/install.md`). Sin él, docs-pages no publica `/apt` ni `install.sh`.
-- Fase 2c: exportación y logs. Fases 3–6: captura AF_PACKET y tiempo real, monitores, honeypot y móvil, y paridad (v1.0.0 en stable).
+- Fase 2c: exportación y logs. 3b: decoders de aplicación, feeds en tiempo real y `/ws/`. Fases 4–6: monitores e historial DNS/ARP, honeypot y móvil, y paridad (v1.0.0 en stable).
 - Probar `install.sh` y los scripts del mantenedor en una VM con root.

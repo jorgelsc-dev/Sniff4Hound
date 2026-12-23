@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use sniff4hound::build_app;
 use sniff4hound::config::Config;
+use sniff4hound::{build_app, build_runtime, open_store, Services};
 use wsbuilder::{App, Json, Request};
 
 const CODE: &str = "Ab3dEf7h";
@@ -460,5 +460,211 @@ fn old_databases_are_converted_to_incremental_vacuum() {
     let (app, _) = reopen(&data);
     let (_, storage) = send(&app, "GET", "/api/data/storage", "");
     assert_eq!(storage.get("auto_vacuum").and_then(Json::as_i64), Some(2));
+    std::fs::remove_dir_all(data).unwrap();
+}
+
+fn runtime_app(name: &str) -> (Arc<App>, Services, PathBuf) {
+    let data = temp_dir(name);
+    let config = Config {
+        host: "127.0.0.1".parse().unwrap(),
+        port: 0,
+        data_dir: data.clone(),
+        web_dir: None,
+        require_auth: true,
+        security_code: Some(CODE.into()),
+        db_path: None,
+    };
+    let store = open_store(&config).unwrap();
+    let (app, services) = build_runtime(&config, CODE.into(), store).unwrap();
+    let app = app.finalize();
+    services.attach(&app);
+    (app, services, data)
+}
+
+/// Opens `/realtime/stream` and returns its status, headers and chunks.
+fn open_stream(
+    app: &App,
+    query: &str,
+) -> (
+    u16,
+    wsbuilder::Headers,
+    Box<dyn Iterator<Item = Vec<u8>> + Send>,
+) {
+    let mut request = Request::new("GET", &format!("/realtime/stream{query}"))
+        .with_client("127.0.0.1:50000".parse().unwrap());
+    let response = app.dispatch(&mut request, false);
+    let chunks: Box<dyn Iterator<Item = Vec<u8>> + Send> = match response.body {
+        wsbuilder::Body::Stream(stream) => stream,
+        wsbuilder::Body::Full(bytes) => Box::new(std::iter::once(bytes)),
+    };
+    (response.status, response.headers, chunks)
+}
+
+fn event(chunk: Vec<u8>) -> Json {
+    let text = String::from_utf8(chunk).unwrap();
+    json(text.trim_start_matches("data: ").trim())
+}
+
+#[test]
+fn runtime_snapshot_and_validation() {
+    let (app, data) = app("runtime", true);
+    let (status, snap) = send(&app, "GET", "/api/runtime/", "");
+    assert_eq!(status, 200);
+    assert_eq!(snap.get("mode").and_then(Json::as_str), Some("sniffer"));
+    let sniffer = snap.get("sniffer").unwrap();
+    assert_eq!(sniffer.get("running"), Some(&Json::Bool(false)));
+    assert!(sniffer.get("packet_pipeline").is_some());
+    assert!(sniffer
+        .get("available_interfaces")
+        .and_then(Json::as_array)
+        .is_some_and(|a| !a.is_empty()));
+    let (status, err) = send(&app, "POST", "/api/runtime/", r#"{"mode":"router"}"#);
+    assert_eq!(status, 400);
+    assert_eq!(
+        err.get("message").and_then(Json::as_str),
+        Some("Unsupported mode: router")
+    );
+    let (status, _) = send(&app, "POST", "/api/runtime/", "{}");
+    assert_eq!(status, 400);
+    let (status, err) = send(
+        &app,
+        "POST",
+        "/api/runtime/",
+        r#"{"action":"start","engine":"honeypot"}"#,
+    );
+    assert_eq!(status, 501);
+    assert_eq!(
+        err.get("code").and_then(Json::as_str),
+        Some("not_implemented")
+    );
+    let (status, _) = send(
+        &app,
+        "POST",
+        "/api/runtime/",
+        r#"{"interfaces":["no-such-iface0"]}"#,
+    );
+    assert_eq!(status, 400);
+    let (status, reset) = send(&app, "POST", "/api/pipeline/reset", "");
+    assert_eq!(status, 200);
+    assert_eq!(reset.get("processed").and_then(Json::as_i64), Some(0));
+    std::fs::remove_dir_all(data).unwrap();
+}
+
+#[test]
+fn realtime_stream_needs_a_ticket() {
+    let (app, services, data) = runtime_app("realtime-auth");
+    let (status, headers, mut chunks) = open_stream(&app, "");
+    assert_eq!(status, 200);
+    assert_eq!(headers.get("content-type"), Some("text/event-stream"));
+    let body = String::from_utf8(chunks.next().unwrap()).unwrap();
+    assert!(body.contains("\"type\":\"auth_required\""), "{body}");
+    assert!(
+        body.contains("event: close\ndata: {\"code\":4401"),
+        "{body}"
+    );
+
+    let (status, ticket) = send(&app, "POST", "/api/ws/ticket", "");
+    assert_eq!(status, 200);
+    assert_eq!(ticket.get("expires_in").and_then(Json::as_i64), Some(15));
+    let ticket = ticket
+        .get("ticket")
+        .and_then(Json::as_str)
+        .unwrap()
+        .to_string();
+    let (status, _, _) = open_stream(&app, &format!("?ws_ticket={ticket}&feed=protocols"));
+    assert_eq!(status, 404);
+    // The ticket was spent by the refused feed request.
+    let (_, _, mut chunks) = open_stream(&app, &format!("?ws_ticket={ticket}"));
+    let body = String::from_utf8(chunks.next().unwrap()).unwrap();
+    assert!(body.contains("auth_required"), "{body}");
+    services.shutdown();
+    std::fs::remove_dir_all(data).unwrap();
+}
+
+#[test]
+fn realtime_commands_answer_on_the_stream() {
+    let (app, services, data) = runtime_app("realtime-cmd");
+    let (_, ticket) = send(&app, "POST", "/api/ws/ticket", "");
+    let ticket = ticket
+        .get("ticket")
+        .and_then(Json::as_str)
+        .unwrap()
+        .to_string();
+    let (status, _, mut chunks) = open_stream(&app, &format!("?ws_ticket={ticket}"));
+    assert_eq!(status, 200);
+    let session = event(chunks.next().unwrap());
+    assert_eq!(session.get("type").and_then(Json::as_str), Some("session"));
+    let id = session
+        .get("session")
+        .and_then(Json::as_str)
+        .unwrap()
+        .to_string();
+    let welcome = event(chunks.next().unwrap());
+    assert_eq!(welcome.get("type").and_then(Json::as_str), Some("welcome"));
+
+    let (status, _) = send(
+        &app,
+        "POST",
+        "/api/realtime/command?session=nope",
+        r#"{"action":"ping"}"#,
+    );
+    assert_eq!(status, 410);
+    let path = format!("/api/realtime/command?session={id}");
+    let (status, _) = send(&app, "POST", &path, "[1]");
+    assert_eq!(status, 400);
+    let (status, accepted) = send(&app, "POST", &path, r#"{"action":"ping"}"#);
+    assert_eq!(status, 202);
+    assert_eq!(
+        accepted.get("status").and_then(Json::as_str),
+        Some("accepted")
+    );
+    let pong = event(chunks.next().unwrap());
+    assert_eq!(pong.get("type").and_then(Json::as_str), Some("pong"));
+
+    send(&app, "POST", &path, r#"{"action":"runtime_snapshot"}"#);
+    let runtime = event(chunks.next().unwrap());
+    assert_eq!(
+        runtime.get("type").and_then(Json::as_str),
+        Some("runtime_mode")
+    );
+    assert!(runtime
+        .get("runtime")
+        .and_then(|r| r.get("sniffer"))
+        .is_some());
+
+    send(
+        &app,
+        "POST",
+        &path,
+        r#"{"action":"get","id":"7","path":"/api/pipeline/config"}"#,
+    );
+    let got = event(chunks.next().unwrap());
+    assert_eq!(got.get("type").and_then(Json::as_str), Some("get_result"));
+    assert_eq!(got.get("id").and_then(Json::as_str), Some("7"));
+    assert_eq!(got.get("status").and_then(Json::as_i64), Some(200));
+    assert_eq!(
+        got.get("data")
+            .and_then(|d| d.get("persist_mode"))
+            .and_then(Json::as_str),
+        Some("alerts")
+    );
+
+    // A runtime change is broadcast to the stream.
+    send(&app, "POST", "/api/runtime/", r#"{"action":"stop"}"#);
+    let change = event(chunks.next().unwrap());
+    assert_eq!(
+        change.get("type").and_then(Json::as_str),
+        Some("runtime_mode")
+    );
+
+    services.shutdown();
+    let close = String::from_utf8(chunks.next().unwrap()).unwrap();
+    assert!(
+        close.starts_with("event: close\ndata: {\"code\":1001"),
+        "{close}"
+    );
+    assert!(chunks.next().is_none());
+    drop(chunks);
+    assert_eq!(services.hub().client_count(), 0);
     std::fs::remove_dir_all(data).unwrap();
 }

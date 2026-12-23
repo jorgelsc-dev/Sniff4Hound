@@ -2,14 +2,18 @@
 //! response shape; `/api/*` paths not ported yet answer `501` (after auth)
 //! so the console shows a clear error instead of a silent 404.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock, Weak};
 
 use wsbuilder::{arr, obj, App, Json, Request, Response};
 
-use crate::auth::Auth;
-use crate::error::{error_response, invalid, read_json_body, required_bool, text_field, ApiResult};
+use crate::auth::{request_token, Auth, Decision};
+use crate::error::{
+    coerce_bool, error_response, invalid, read_json_body, required_bool, text_field, ApiResult,
+};
 use crate::lists::{self, ListKind};
-use crate::store::{self, Store, DETECTION_IP_SCOPES};
+use crate::realtime::{self, Hub, Session};
+use crate::runtime::{Runtime, ENGINES};
+use crate::store::{self, utc_now, Store, DETECTION_IP_SCOPES};
 use crate::web::{secure, WebRoot};
 use crate::{retention, settings};
 
@@ -122,6 +126,31 @@ pub const PORTED_ENDPOINTS: &[(&str, &str, &str)] = &[
         "/api/detection/exclusions",
         "Exclusion filter (IP type, CIDR, protocol, port) that mutes detection.",
     ),
+    (
+        "GET/POST",
+        "/api/runtime/",
+        "Runtime mode and engine state; POST starts/stops engines or sets interfaces.",
+    ),
+    (
+        "POST",
+        "/api/pipeline/reset",
+        "Zero the packet cache and processing job counters.",
+    ),
+    (
+        "POST",
+        "/api/ws/ticket",
+        "Single-use ticket (15 s, bound to the client) to open the realtime stream.",
+    ),
+    (
+        "GET",
+        "/realtime/stream",
+        "Server-sent events: packets, stats and runtime changes.",
+    ),
+    (
+        "POST",
+        "/api/realtime/command",
+        "Client action for a realtime session; the answer arrives on its stream.",
+    ),
 ];
 
 pub struct State {
@@ -130,7 +159,10 @@ pub struct State {
     pub honeypot_events: std::path::PathBuf,
     pub ca_pem: String,
     pub web: Option<WebRoot>,
-    pub mode: String,
+    pub runtime: Arc<Runtime>,
+    pub hub: Arc<Hub>,
+    /// The finished app, so a realtime `get` can run an API route.
+    pub app: OnceLock<Weak<App>>,
 }
 
 fn guarded<F>(
@@ -312,6 +344,7 @@ fn register_store_routes(app: &mut App, state: &Arc<State>) {
     );
     register_lifecycle_routes(app, state);
     register_settings_routes(app, state);
+    register_runtime_routes(app, state);
 }
 
 fn register_lifecycle_routes(app: &mut App, state: &Arc<State>) {
@@ -335,7 +368,17 @@ fn register_lifecycle_routes(app: &mut App, state: &Arc<State>) {
                 scope => scope,
             };
             if scope == "everything" {
-                let mut result = retention::purge_capture_data(&s.store)?;
+                let progress = |status: Json| {
+                    let mut event = obj! { "type" => "data_clear_progress" };
+                    if let Json::Object(fields) = status {
+                        for (k, v) in fields {
+                            event.set(&k, v);
+                        }
+                    }
+                    event.set("generated_at", utc_now());
+                    s.hub.broadcast(&event);
+                };
+                let mut result = retention::purge_capture_data_with(&s.store, &progress)?;
                 result.set(
                     "honeypot_events",
                     retention::clear_honeypot_events(&s.honeypot_events),
@@ -443,6 +486,277 @@ fn register_settings_routes(app: &mut App, state: &Arc<State>) {
     );
 }
 
+fn runtime_post(s: &State, payload: &Json) -> ApiResult {
+    let runtime = &s.runtime;
+    let field = |keys: &[&str]| keys.iter().find_map(|k| payload.get(k));
+    let mode = text_field(payload, "mode");
+    let mode = if mode.trim().is_empty() {
+        text_field(payload, "runtime")
+    } else {
+        mode
+    };
+    let mode = mode.trim().to_lowercase();
+    if !mode.is_empty() && !ENGINES.contains(&mode.as_str()) {
+        return Err(invalid(format!("Unsupported mode: {mode}")));
+    }
+    let action = text_field(payload, "action").trim().to_lowercase();
+    let mut engine = field(&["engine", "engines"]).cloned();
+    if let Some(Json::Str(name)) = &engine {
+        if !["", "sniffer", "honeypot", "all", "both"]
+            .contains(&name.trim().to_lowercase().as_str())
+        {
+            return Err(invalid(format!("Unsupported engine: {name}")));
+        }
+    }
+    let mut snapshot = None;
+    if let Some(interfaces) = field(&[
+        "interfaces",
+        "sniffer_interfaces",
+        "interface",
+        "sniffer_interface",
+    ]) {
+        snapshot = Some(runtime.set_sniffer_interfaces(Some(interfaces))?);
+    }
+    match &engine {
+        Some(Json::Object(selection)) => {
+            let mut wanted = Vec::new();
+            for name in ENGINES {
+                if let Some((_, value)) = selection.iter().find(|(k, _)| k == name) {
+                    wanted.push((name, coerce_bool(value, &format!("engines.{name}"))?));
+                }
+            }
+            snapshot = Some(runtime.set_engines(&wanted)?);
+            engine = None;
+        }
+        Some(Json::Array(items)) if action.is_empty() => {
+            let names = runtime.resolve_engines(Some(&Json::Array(items.clone())));
+            let wanted: Vec<_> = ENGINES.iter().map(|n| (*n, names.contains(n))).collect();
+            snapshot = Some(runtime.set_engines(&wanted)?);
+            engine = None;
+        }
+        _ => {}
+    }
+    let engine = engine.filter(|e| e.truthy());
+    if action == "start" {
+        if !mode.is_empty() {
+            runtime.set_mode(&mode)?;
+        }
+        let target = engine
+            .clone()
+            .or_else(|| (!mode.is_empty()).then(|| Json::from(mode.as_str())));
+        snapshot = Some(runtime.start(target.as_ref())?);
+    } else if action == "stop" {
+        let target = engine
+            .clone()
+            .or_else(|| (!mode.is_empty()).then(|| Json::from(mode.as_str())));
+        snapshot = Some(runtime.stop(target.as_ref()));
+    }
+    if !mode.is_empty() && action.is_empty() {
+        snapshot = Some(runtime.set_mode(&mode)?);
+    }
+    snapshot.ok_or_else(|| invalid("mode, engine or interface is required"))
+}
+
+fn client_session(s: &State, r: &Request) -> Option<Arc<Session>> {
+    let id = r
+        .query_param("session")
+        .map(str::to_string)
+        .or_else(|| r.header("x-realtime-session").map(str::to_string))
+        .unwrap_or_default();
+    s.hub.session(id.trim(), r.client.ip())
+}
+
+fn get_result(s: &State, r: &Request, data: &Json) -> Json {
+    let path = text_field(data, "path").trim().to_string();
+    let fail = |status: i64, error: &str| obj! { "status" => status, "error" => error };
+    if !path.starts_with('/') {
+        return fail(400, "path must be absolute");
+    }
+    if path.starts_with("/api/export") {
+        return fail(400, "this endpoint is a download; use HTTP");
+    }
+    let Some(app) = s.app.get().and_then(Weak::upgrade) else {
+        return fail(503, "runtime is starting");
+    };
+    match app.router.find(&path, "GET") {
+        Some((route, _)) if route.kind == wsbuilder::RouteKind::Api => {}
+        Some(_) => return fail(405, "route does not answer GET as an API"),
+        None => return fail(404, "no such route"),
+    }
+    let mut query = Vec::new();
+    if let Some(Json::Object(params)) = data.get("params") {
+        for (key, value) in params {
+            if !value.is_null() {
+                query.push(format!(
+                    "{}={}",
+                    url_encode(key),
+                    url_encode(&crate::error::py_str(value))
+                ));
+            }
+        }
+    }
+    let target = if query.is_empty() {
+        path.clone()
+    } else {
+        format!("{path}?{}", query.join("&"))
+    };
+    let mut request = Request::new("GET", &target).with_client(r.client);
+    if let Some(token) = request_token(r) {
+        request = request.with_header("Authorization", &format!("Bearer {token}"));
+    }
+    let response = app.dispatch(&mut request, false);
+    let status = response.status as i64;
+    match Json::parse(&response.body_text()) {
+        Ok(body) => obj! { "status" => status, "data" => body, "headers" => Json::object() },
+        Err(_) => fail(status, "response is not JSON"),
+    }
+}
+
+fn url_encode(text: &str) -> String {
+    let mut out = String::new();
+    for b in text.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// One client action, answered on the session's stream (Python
+/// `_realtime_dispatch`). Feeds and protocol snapshots are not ported yet.
+fn dispatch_action(s: &State, r: &Request, session: &Session, data: &Json) {
+    let action = text_field(data, "action").trim().to_lowercase();
+    let reply = match action.as_str() {
+        "ping" => obj! { "type" => "pong", "generated_at" => utc_now() },
+        "runtime_snapshot" | "runtime_mode" => obj! {
+            "type" => "runtime_mode",
+            "runtime" => s.runtime.snapshot(),
+            "generated_at" => utc_now(),
+        },
+        "get" => {
+            let mut reply = obj! {
+                "type" => "get_result",
+                "id" => text_field(data, "id"),
+                "path" => text_field(data, "path"),
+            };
+            if let Json::Object(fields) = get_result(s, r, data) {
+                for (k, v) in fields {
+                    reply.set(&k, v);
+                }
+            }
+            reply.set("generated_at", utc_now());
+            reply
+        }
+        "" => return,
+        other => obj! {
+            "type" => "unsupported_action",
+            "action" => other,
+            "message" => "Esta acción aún no se ha migrado al runtime Rust",
+            "generated_at" => utc_now(),
+        },
+    };
+    session.send(&reply);
+}
+
+fn stream_headers(response: Response) -> Response {
+    response
+        .header("Cache-Control", "no-cache")
+        .header("Access-Control-Allow-Origin", "*")
+        .header("X-Accel-Buffering", "no")
+}
+
+fn realtime_stream(s: &State, r: &Request) -> Response {
+    let ip = r.client.ip();
+    let token = r
+        .query_param("ws_ticket")
+        .or_else(|| r.query_param("ticket"))
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .and_then(|ticket| s.hub.consume_ticket(ticket, ip))
+        .or_else(|| request_token(r));
+    let status = match s.auth.check_token(ip, token.as_deref()) {
+        Decision::Allowed => 0,
+        Decision::RateLimited(_) => 429,
+        Decision::Missing | Decision::Invalid => 401,
+    };
+    if status != 0 {
+        return stream_headers(Response::bytes(
+            200,
+            realtime::auth_refused_body(status),
+            "text/event-stream",
+        ));
+    }
+    let feed = r.query_param("feed").unwrap_or("").trim();
+    if !feed.is_empty() {
+        return Response::json(&obj! { "error" => format!("unknown feed '{feed}'") }).status(404);
+    }
+    let session = s.hub.register(ip);
+    session.send(&obj! {
+        "type" => "welcome",
+        "message" => "Sniff4Hound websocket connected",
+        "generated_at" => utc_now(),
+    });
+    let stream = realtime::Stream::new(Arc::clone(&s.hub), session);
+    stream_headers(Response::stream(stream, "text/event-stream"))
+}
+
+fn register_runtime_routes(app: &mut App, state: &Arc<State>) {
+    app.api_methods(
+        "/api/runtime/",
+        &["GET", "POST"],
+        json_route(state, |s, r| {
+            if !is_post(r) {
+                return Ok(s.runtime.snapshot());
+            }
+            runtime_post(s, &read_json_body(r)?)
+        }),
+    );
+    app.api_methods(
+        "/api/pipeline/reset",
+        &["POST"],
+        json_route(state, |s, _r| Ok(s.runtime.reset_pipeline())),
+    );
+    app.api_methods(
+        "/api/ws/ticket",
+        &["POST"],
+        json_route(state, |s, r| {
+            let Some(token) = request_token(r) else {
+                return Err(invalid("Authenticated request required"));
+            };
+            let ticket = s.hub.issue_ticket(&token, r.client.ip());
+            Ok(obj! { "ticket" => ticket, "expires_in" => realtime::TICKET_TTL.as_secs() })
+        }),
+    );
+    app.api_methods(
+        "/api/realtime/command",
+        &["POST"],
+        guarded(state, |s, r| {
+            let Some(session) = client_session(s, r) else {
+                return Response::json(&obj! { "error" => "unknown or closed realtime session" })
+                    .status(410);
+            };
+            let data = match Json::parse(r.text().trim()) {
+                Ok(data @ Json::Object(_)) => data,
+                Ok(_) => {
+                    return Response::json(&obj! { "error" => "body must be a JSON object" })
+                        .status(400)
+                }
+                Err(_) => {
+                    return Response::json(&obj! { "error" => "body must be JSON" }).status(400)
+                }
+            };
+            dispatch_action(s, r, &session, &data);
+            Response::json(&obj! { "status" => "accepted" }).status(202)
+        }),
+    );
+    let stream_state = Arc::clone(state);
+    app.view("/realtime/stream", move |r: &Request| {
+        realtime_stream(&stream_state, r)
+    });
+}
+
 fn endpoints_json() -> Json {
     let mut list = arr![];
     for (method, path, desc) in PORTED_ENDPOINTS {
@@ -480,7 +794,7 @@ pub fn register(app: &mut App, state: &Arc<State>) {
         guarded(state, |s, _r| {
             Response::json(&obj! {
                 "status" => "ok",
-                "message" => format!("Sniff4Hound is running in {} mode", s.mode),
+                "message" => format!("Sniff4Hound is running in {} mode", s.runtime.mode()),
                 "version" => VERSION,
             })
         }),

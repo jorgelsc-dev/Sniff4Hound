@@ -51,6 +51,14 @@ opcional.
 | `lists.rs` | Blacklist/whitelist, espejo en `monitors`, purga por IP |
 | `retention.rs` | Retención y su barrido, limpieza, compactación, conversión `auto_vacuum` |
 | `settings.rs` | Límites de recursos, pipeline y filtros de exclusión |
+| `capture.rs` | Socket `AF_PACKET` por interfaz (FFI), timeout de lectura, modo promiscuo |
+| `decode.rs` | Decodificación de tramas: Ethernet/VLAN/LLC, IPv4/IPv6, ARP, TCP/UDP/ICMP…, DNS, HTTP, SNI |
+| `sniffer.rs` | Motor de captura: hilos por interfaz, caché acotada, jobs, whitelist, ámbitos y exclusiones |
+| `packets.rs` | Persistencia de paquetes, flujos, tags, payloads, sesiones, dominios y rutas |
+| `runtime.rs` | Modo, motores e interfaces seleccionadas; difunde `runtime_mode` |
+| `realtime.rs` | Hub, tickets y stream SSE del canal en tiempo real |
+| `netutil.rs` | Clasificación de IPs (como `ipaddress`), CIDR, IPs e interfaces locales |
+| `text.rs` | Texto imprimible del payload y redacción de credenciales |
 | `web.rs` | Consola estática, resolución segura de rutas, CSP |
 
 El progreso y el orden de las fases están en
