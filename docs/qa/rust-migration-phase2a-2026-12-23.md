@@ -4,7 +4,7 @@ Esta fase añade SQLite con el ORM de `wsbuilder`, sobre el esquema de Python. C
 
 ## Validación ejecutada
 
-- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` y `cargo test --locked`: 21 tests unitarios y 8 de integración, todos en verde.
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` y `cargo test --locked`: 22 tests unitarios y 8 de integración, todos en verde.
 - Runtime real sobre una copia de un `Sniff4Hound.db` de 42 MB creado por Python: las seis rutas GET responden 200. `POST /api/blacklist/` crea la entrada y su monitor (`source='blacklist'`). `/api/whitelist/ip` sin confirmar devuelve `confirm_required`, y un cuerpo inválido da `invalid_json`. `journal_mode` queda en `wal`.
 - Una base nueva queda en 0600 con `auto_vacuum=2` (test `settings_persist_in_the_database`).
 
@@ -29,11 +29,13 @@ Owner: @claude-agent
 Severity: medium — guarda payloads capturados; con 0644, cualquier usuario local que llegue al directorio puede leerlos
 Evidence:
 - SQLite crea el archivo con 0666 menos el umask; el directorio de datos de un usuario no es necesariamente 0700
+- revisión de seguridad automática del primer commit de #427: una base que ya existía (las de Python son 0644) mantenía su modo
 Acceptance criteria:
 - una base nueva se crea 0600 y SQLite hereda ese modo en -wal y -shm
+- al abrir, la base y sus -wal/-shm existentes pasan a 0600; si alguno es un enlace simbólico o no es un archivo normal, el arranque falla
 PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/427
 Status: verified
-Validation (when fixed): test settings_persist_in_the_database comprueba el modo 0600
+Validation (when fixed): tests settings_persist_in_the_database y open_tightens_existing_files_and_refuses_symlinks — ok
 ```
 
 ```text
