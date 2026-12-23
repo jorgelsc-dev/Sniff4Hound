@@ -668,3 +668,59 @@ fn realtime_commands_answer_on_the_stream() {
     assert_eq!(services.hub().client_count(), 0);
     std::fs::remove_dir_all(data).unwrap();
 }
+
+#[test]
+fn foreign_origins_are_refused() {
+    let (app, services, data) = runtime_app("origin");
+    let request = |method: &str, path: &str, origin: Option<&str>| {
+        let mut r = Request::new(method, path)
+            .with_client("127.0.0.1:50000".parse().unwrap())
+            .with_header("Host", "127.0.0.1:9443")
+            .with_header("Authorization", &format!("Bearer {CODE}"))
+            .with_body(b"{\"action\":\"stop\"}".to_vec());
+        if let Some(origin) = origin {
+            r = r.with_header("Origin", origin);
+        }
+        r
+    };
+    // A state change from another origin is refused, even with the code.
+    let response = app.dispatch(
+        &mut request("POST", "/api/runtime/", Some("https://evil.example")),
+        false,
+    );
+    assert_eq!(response.status, 403);
+    let body = json(&response.body_text());
+    assert_eq!(body.get("code").and_then(Json::as_str), Some("bad_origin"));
+    // The console's own origin, or no Origin at all, passes.
+    for origin in [Some("https://127.0.0.1:9443"), None] {
+        let response = app.dispatch(&mut request("POST", "/api/runtime/", origin), false);
+        assert_eq!(response.status, 200, "{origin:?}");
+    }
+    // Reads stay allowed from anywhere, as in Python.
+    let response = app.dispatch(
+        &mut request("GET", "/api/runtime/", Some("https://evil.example")),
+        false,
+    );
+    assert_eq!(response.status, 200);
+    // The stream refuses another origin before spending the ticket, and
+    // never grants cross-origin reads.
+    let (_, ticket) = send(&app, "POST", "/api/ws/ticket", "");
+    let ticket = ticket
+        .get("ticket")
+        .and_then(Json::as_str)
+        .unwrap()
+        .to_string();
+    let path = format!("/realtime/stream?ws_ticket={ticket}");
+    let response = app.dispatch(
+        &mut request("GET", &path, Some("https://evil.example")),
+        false,
+    );
+    assert_eq!(response.status, 403);
+    let (status, headers, mut chunks) = open_stream(&app, &format!("?ws_ticket={ticket}"));
+    assert_eq!(status, 200);
+    assert!(headers.get("access-control-allow-origin").is_none());
+    assert!(event(chunks.next().unwrap()).get("session").is_some());
+    drop(chunks);
+    services.shutdown();
+    std::fs::remove_dir_all(data).unwrap();
+}

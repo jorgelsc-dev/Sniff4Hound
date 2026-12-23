@@ -73,7 +73,23 @@ Acceptance criteria:
 - la lista se lee de un `MaybeUninit` solo si la llamada tiene éxito y se libera solo si no es nula; CodeQL sin alertas nuevas
 PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/430
 Status: ready for review
-Validation (when fixed): `cargo test --locked` — ok; CodeQL del PR pendiente de la nueva ejecución
+Validation (when fixed): `cargo test --locked` — ok; tras a7aca42, el check CodeQL de #430 queda sin alertas (`code-scanning/alerts?ref=refs/pull/430/merge&state=open` → 0)
+```
+
+```text
+Title: [medium] El stream en tiempo real permitía lecturas cross-origin y faltaba la guarda de Origin
+Owner: @jorgelsc-dev
+Severity: medium — `/realtime/stream` respondía `Access-Control-Allow-Origin: *`, y el runtime Rust no había portado `_guard_request_origin`, así que un POST desde otro origen no se rechazaba. Hoy no es explotable: el token solo viaja por cabecera y el ticket exige un POST autenticado. Aun así, quita una defensa que Python tenía.
+Evidence:
+- revisión de seguridad automática de #430: `stream_headers` en rust/src/api.rs
+- `git show 5b40f96:sniff4hound/app.py`: `_guard_request_origin` se aplicaba a POST/PUT/PATCH/DELETE en todas las rutas protegidas
+Acceptance criteria:
+- ninguna respuesta lleva `Access-Control-Allow-Origin`
+- un POST/PUT/PATCH/DELETE autenticado con `Origin` (o `Referer`) de otro origen, `null` u http responde 403 `bad_origin`; sin `Origin` o con el propio (`https://<Host>`) pasa
+- `/realtime/stream` con `Origin` ajeno responde 403 sin gastar el ticket
+PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/431
+Status: ready for review
+Validation (when fixed): tests `auth::tests::origin_tuples`, `auth::tests::origin_guard` y `foreign_origins_are_refused` — ok; binario release con curl por HTTP/2 y HTTP/1.1: origen propio 200, `https://evil.example` 403, `http://127.0.0.1:<puerto>` 403; stream ajeno 403 y luego el mismo ticket abre el stream sin cabecera CORS
 ```
 
 ```text

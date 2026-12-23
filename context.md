@@ -28,6 +28,7 @@ historial, en `5b40f96`). La reimplementación avanza por fases.
 
 ## Decisiones
 - El barrido de retención es un hilo propio (`spawn_sweeper` en `main.rs`), no depende de la captura.
+- Guarda de origen (`auth::guard_origin`, en `guarded`): un cambio desde otro origen da 403 `bad_origin`. Sin CORS, porque la consola es del mismo origen.
 - Sin detección aún: con `persist_mode=alerts` solo se guardan paquetes silenciados. Una fila de `sessions` por arranque de captura (Python creaba una por paquete). `main.rs` cierra streams y captura al recibir la señal, antes de esperar conexiones.
 - Errores con forma Python (`code`). Durante el bloqueo de auth se rechaza también el código correcto (Python lo aceptaba).
 - Solo `wsbuilder` en Rust, fijado `=0.1.1`. Nada de libc ni de otras crates: FFI mínima con `extern "C"` (geteuid).

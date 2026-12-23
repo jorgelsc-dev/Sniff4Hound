@@ -6,7 +6,7 @@ use std::sync::{Arc, OnceLock, Weak};
 
 use wsbuilder::{arr, obj, App, Json, Request, Response};
 
-use crate::auth::{request_token, Auth, Decision};
+use crate::auth::{self, request_token, Auth, Decision};
 use crate::error::{
     coerce_bool, error_response, invalid, read_json_body, required_bool, text_field, ApiResult,
 };
@@ -176,7 +176,10 @@ where
     move |request: &Request| {
         let response = match state.auth.guard(request) {
             Some(denied) => denied,
-            None => handler(&state, request),
+            None => match auth::guard_origin(request) {
+                Some(denied) => denied,
+                None => handler(&state, request),
+            },
         };
         secure(response.header("Cache-Control", "no-store"))
     }
@@ -663,11 +666,15 @@ fn dispatch_action(s: &State, r: &Request, session: &Session, data: &Json) {
 fn stream_headers(response: Response) -> Response {
     response
         .header("Cache-Control", "no-cache")
-        .header("Access-Control-Allow-Origin", "*")
         .header("X-Accel-Buffering", "no")
 }
 
 fn realtime_stream(s: &State, r: &Request) -> Response {
+    // Only the console reads the stream: a page on another origin is
+    // refused before its ticket is spent.
+    if !auth::same_origin(r) {
+        return stream_headers(auth::bad_origin());
+    }
     let ip = r.client.ip();
     let token = r
         .query_param("ws_ticket")

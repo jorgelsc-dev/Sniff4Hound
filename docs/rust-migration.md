@@ -81,6 +81,7 @@ además un chroot sobre un tmpfs propio (ver
 
 ## Decisiones
 
+- Guarda de origen como en Python: un cambio con `Origin`/`Referer` distinto de `https://<Host>` responde 403 `bad_origin`; nunca se confía en `X-Forwarded-*`. Sin cabeceras CORS: la consola y el shell Electron cargan desde el mismo origen.
 - **Versión `1.0.0~next.<fecha>`**: queda por encima de todo `0.x` de Python y
   por debajo de `1.0.0`, así que `apt upgrade` pasa de Python a Rust y de
   `next` a `stable` sin pinning.
