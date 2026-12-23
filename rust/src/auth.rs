@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use wsbuilder::crypto::{constant_time_eq, random_bytes};
-use wsbuilder::{obj, Json, Request, Response};
+use wsbuilder::{obj, Request, Response};
 
 pub const SECURITY_CODE_LENGTH: usize = 8;
 pub const WS_AUTH_CLOSE_CODE: u16 = 4401;
@@ -16,6 +16,7 @@ const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz01
 const MAX_FAILURES: u32 = 5;
 const FAILURE_WINDOW: Duration = Duration::from_secs(60);
 const LOCKOUT: Duration = Duration::from_secs(30);
+const WWW_AUTHENTICATE: &str = "Bearer realm=\"Sniff4Hound\"";
 
 pub fn is_valid_code(code: &str) -> bool {
     code.len() == SECURITY_CODE_LENGTH && code.bytes().all(|b| b.is_ascii_alphanumeric())
@@ -146,25 +147,44 @@ impl Auth {
         }
     }
 
-    /// `None` when allowed; otherwise the error response to send.
+    /// `None` when allowed; otherwise the Python-shaped 401/429 to send.
+    ///
+    /// Unlike the Python runtime, a locked-out source is refused even with
+    /// the right code: otherwise guessing during the lockout costs nothing.
     pub fn guard(&self, request: &Request) -> Option<Response> {
         match self.check(request) {
             Decision::Allowed => None,
-            Decision::Missing => Some(error(401, "auth_required", "Código de seguridad requerido")),
-            Decision::Invalid => Some(error(
-                401,
-                "invalid_token",
-                "Código de seguridad incorrecto",
-            )),
-            Decision::RateLimited(seconds) => Some(
-                error(
-                    429,
-                    "rate_limited",
-                    "Demasiados intentos; espera antes de reintentar",
-                )
-                .header("Retry-After", &seconds.to_string()),
-            ),
+            Decision::Missing | Decision::Invalid => Some(self.unauthorized()),
+            Decision::RateLimited(seconds) => Some(self.rate_limited(seconds)),
         }
+    }
+
+    fn unauthorized(&self) -> Response {
+        Response::json(&obj! {
+            "status" => "error",
+            "code" => "auth_required",
+            "message" => "Código de seguridad incorrecto o ausente",
+            "authenticated" => false,
+            "require_auth" => self.require_auth,
+        })
+        .status(401)
+        .header("WWW-Authenticate", WWW_AUTHENTICATE)
+    }
+
+    fn rate_limited(&self, seconds: u64) -> Response {
+        Response::json(&obj! {
+            "status" => "error",
+            "code" => "auth_rate_limited",
+            "message" => format!(
+                "Demasiados intentos de autenticación fallidos. Reintenta en {seconds} s."
+            ),
+            "authenticated" => false,
+            "require_auth" => self.require_auth,
+            "retry_after" => seconds,
+        })
+        .status(429)
+        .header("Retry-After", &seconds.to_string())
+        .header("WWW-Authenticate", WWW_AUTHENTICATE)
     }
 
     /// Body of `GET /api/auth/session`.
@@ -186,19 +206,9 @@ impl Auth {
             Decision::Allowed => Response::json(&base(true, "Autenticado")),
             Decision::Missing => Response::json(&base(false, "Código de seguridad requerido")),
             Decision::Invalid => Response::json(&base(false, "Código de seguridad incorrecto")),
-            Decision::RateLimited(seconds) => error(
-                429,
-                "rate_limited",
-                "Demasiados intentos; espera antes de reintentar",
-            )
-            .header("Retry-After", &seconds.to_string()),
+            Decision::RateLimited(seconds) => self.rate_limited(seconds),
         }
     }
-}
-
-pub fn error(status: u16, code: &str, message: &str) -> Response {
-    let body: Json = obj! { "status" => "error", "error" => code, "message" => message };
-    Response::json(&body).status(status)
 }
 
 #[cfg(test)]

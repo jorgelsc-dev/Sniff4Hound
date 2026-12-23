@@ -6,7 +6,10 @@ use std::sync::Arc;
 
 use wsbuilder::{arr, obj, App, Json, Request, Response};
 
-use crate::auth::{error, Auth};
+use crate::auth::Auth;
+use crate::error::{error_response, invalid, read_json_body, required_bool, text_field, ApiResult};
+use crate::lists::{self, ListKind};
+use crate::store::{self, Store, DETECTION_IP_SCOPES};
 use crate::web::{secure, WebRoot};
 
 /// Package version: the Debian version when built by packaging/deb/build.sh.
@@ -41,10 +44,52 @@ pub const PORTED_ENDPOINTS: &[(&str, &str, &str)] = &[
         "/api/migration/status",
         "Rust migration progress: ported routes.",
     ),
+    (
+        "GET/POST",
+        "/api/settings/location",
+        "Declared sensor location, used to plot private/loopback hosts.",
+    ),
+    (
+        "GET/POST",
+        "/api/detection/scopes",
+        "IP scopes muted for detection (loopback, private, public).",
+    ),
+    (
+        "GET/POST/DELETE",
+        "/api/blacklist/",
+        "Blacklist entries (mirrored into monitors as critical rules).",
+    ),
+    (
+        "POST",
+        "/api/blacklist/toggle",
+        "Enable or disable a blacklist entry.",
+    ),
+    ("GET/POST/DELETE", "/api/whitelist/", "Whitelist entries."),
+    (
+        "POST",
+        "/api/whitelist/toggle",
+        "Enable or disable a whitelist entry.",
+    ),
+    (
+        "POST",
+        "/api/whitelist/ip",
+        "Whitelist one IP and purge its captured data (confirm required).",
+    ),
+    (
+        "GET/POST",
+        "/api/history/config",
+        "DNS/ARP history settings and row counts.",
+    ),
+    (
+        "GET",
+        "/api/data/storage",
+        "Database size and reclaimable space.",
+    ),
 ];
 
 pub struct State {
     pub auth: Auth,
+    pub store: Store,
     pub ca_pem: String,
     pub web: Option<WebRoot>,
     pub mode: String,
@@ -76,6 +121,157 @@ where
 {
     let state = Arc::clone(state);
     move |request: &Request| secure(handler(&state, request).header("Cache-Control", "no-store"))
+}
+
+/// Authenticated JSON route: `Err` becomes the Python error contract.
+fn json_route<F>(
+    state: &Arc<State>,
+    handler: F,
+) -> impl Fn(&Request) -> Response + Send + Sync + 'static
+where
+    F: Fn(&State, &Request) -> ApiResult + Send + Sync + 'static,
+{
+    guarded(state, move |s, r| match handler(s, r) {
+        Ok(body) => Response::json(&body),
+        Err(err) => err.into_response(),
+    })
+}
+
+fn is_post(request: &Request) -> bool {
+    request.method.eq_ignore_ascii_case("POST")
+}
+
+fn list_collection(kind: ListKind) -> impl Fn(&State, &Request) -> ApiResult + Send + Sync {
+    move |s, r| {
+        if r.method.eq_ignore_ascii_case("GET") {
+            let category = r.query_param("category").unwrap_or("");
+            return lists::list(&s.store, kind, category);
+        }
+        let payload = read_json_body(r)?;
+        if is_post(r) {
+            return lists::create(
+                &s.store,
+                kind,
+                &text_field(&payload, "category"),
+                &text_field(&payload, "match_type"),
+                &text_field(&payload, "value"),
+                &text_field(&payload, "label"),
+            );
+        }
+        let id = text_field(&payload, "id");
+        let id = id.trim();
+        if id.is_empty() {
+            return Err(invalid("id is required"));
+        }
+        lists::delete(&s.store, kind, id)?;
+        Ok(obj! { "status" => "ok" })
+    }
+}
+
+fn list_toggle(kind: ListKind) -> impl Fn(&State, &Request) -> ApiResult + Send + Sync {
+    move |s, r| {
+        let payload = read_json_body(r)?;
+        let id = text_field(&payload, "id");
+        let id = id.trim();
+        if id.is_empty() {
+            return Err(invalid("id is required"));
+        }
+        let enabled = required_bool(&payload, "enabled")?;
+        lists::set_enabled(&s.store, kind, id, enabled)
+    }
+}
+
+fn scopes_json(scopes: Vec<String>) -> Json {
+    let mut available = arr![];
+    for scope in DETECTION_IP_SCOPES {
+        available.push(*scope);
+    }
+    obj! { "available_scopes" => available, "exclude_scopes" => scopes }
+}
+
+fn register_store_routes(app: &mut App, state: &Arc<State>) {
+    app.api_methods(
+        "/api/settings/location",
+        &["GET", "POST"],
+        json_route(state, |s, r| {
+            if !is_post(r) {
+                return store::declared_location(&s.store);
+            }
+            store::set_declared_location(&s.store, &read_json_body(r)?)
+        }),
+    );
+    app.api_methods(
+        "/api/detection/scopes",
+        &["GET", "POST"],
+        json_route(state, |s, r| {
+            if !is_post(r) {
+                return Ok(scopes_json(store::detection_exclude_scopes(&s.store)?));
+            }
+            let payload = read_json_body(r)?;
+            let Some(scopes) = payload.get("exclude_scopes") else {
+                return Err(invalid("exclude_scopes is required"));
+            };
+            Ok(scopes_json(store::set_detection_exclude_scopes(
+                &s.store, scopes,
+            )?))
+        }),
+    );
+    for (kind, base) in [
+        (ListKind::Blacklist, "/api/blacklist"),
+        (ListKind::Whitelist, "/api/whitelist"),
+    ] {
+        app.api_methods(
+            &format!("{base}/"),
+            &["GET", "POST", "DELETE"],
+            json_route(state, list_collection(kind)),
+        );
+        app.api_methods(
+            &format!("{base}/toggle"),
+            &["POST"],
+            json_route(state, list_toggle(kind)),
+        );
+    }
+    app.api_methods(
+        "/api/whitelist/ip",
+        &["POST"],
+        json_route(state, |s, r| {
+            let payload = read_json_body(r)?;
+            let ip = text_field(&payload, "ip");
+            let ip = ip.trim();
+            if ip.is_empty() {
+                return Err(invalid("ip is required"));
+            }
+            let confirmed = payload.get("confirm").is_some_and(Json::truthy)
+                || r.query_param("confirm") == Some("1");
+            if !confirmed {
+                return Ok(obj! {
+                    "status" => "confirm_required",
+                    "ip" => ip,
+                    "packets" => lists::count_ip_packets(&s.store, ip)?,
+                });
+            }
+            let entry = lists::create(&s.store, ListKind::Whitelist, "ip", "exact", ip, "")?;
+            let purged = lists::purge_ip_data(&s.store, ip)?;
+            Ok(obj! { "status" => "ok", "entry" => entry, "purged" => purged })
+        }),
+    );
+    app.api_methods(
+        "/api/history/config",
+        &["GET", "POST"],
+        json_route(state, |s, r| {
+            if is_post(r) {
+                store::set_history_config(&s.store, &read_json_body(r)?)?;
+            }
+            Ok(obj! {
+                "config" => store::history_config(&s.store)?,
+                "totals" => store::history_totals(&s.store)?,
+            })
+        }),
+    );
+    app.api(
+        "/api/data/storage",
+        json_route(state, |s, _r| Ok(s.store.storage_stats())),
+    );
 }
 
 fn endpoints_json() -> Json {
@@ -143,11 +339,13 @@ pub fn register(app: &mut App, state: &Arc<State>) {
         }),
     );
 
+    register_store_routes(app, state);
+
     let fallback_state = Arc::clone(state);
     app.fallback(move |request: &Request| {
         if is_api_path(&request.path) {
             let response = fallback_state.auth.guard(request).unwrap_or_else(|| {
-                error(
+                error_response(
                     501,
                     "not_implemented",
                     "Este endpoint aún no se ha migrado al runtime Rust",

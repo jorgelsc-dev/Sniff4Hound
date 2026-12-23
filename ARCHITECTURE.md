@@ -46,6 +46,9 @@ opcional.
 | `auth.rs` | Código de seguridad, `/api/auth/session`, backoff |
 | `tls_store.rs` | CA persistente y opciones TLS |
 | `api.rs` | Registro de rutas; `PORTED_ENDPOINTS` |
+| `error.rs` | Contrato de errores de Python y lectura del cuerpo JSON |
+| `store.rs` | SQLite (ORM de wsbuilder): esquema, `runtime_config`, ubicación, ámbitos, historial |
+| `lists.rs` | Blacklist/whitelist, espejo en `monitors`, purga por IP |
 | `web.rs` | Consola estática, resolución segura de rutas, CSP |
 
 El progreso y el orden de las fases están en

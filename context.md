@@ -8,12 +8,12 @@ historial, en `5b40f96`). La reimplementación avanza por fases.
 
 ## Estructura
 - Python retirado: para portar, lee el original con `git show 5b40f96:sniff4hound/<archivo>.py` (114 rutas en `app.py`, el esquema en `store.py`).
-- `rust/`: runtime Rust. `api.rs` (rutas, `PORTED_ENDPOINTS`), `auth.rs` (código de 8 caracteres y backoff), `tls_store.rs` (CA persistente), `web.rs` (SPA estática y CSP), `config.rs` (env `SNIFF4HOUND_*`). Tests en `rust/tests/api.rs` con `App::dispatch`.
+- `rust/`: runtime Rust. `api.rs` (rutas, `PORTED_ENDPOINTS`), `auth.rs` (código de 8 caracteres y backoff), `tls_store.rs` (CA persistente), `web.rs` (SPA estática y CSP), `config.rs` (env `SNIFF4HOUND_*`), `error.rs` (contrato de errores), `store.rs` (SQLite `Sniff4Hound.db`, mismo esquema que Python), `lists.rs` (blacklist/whitelist). Tests en `rust/tests/api.rs` con `App::dispatch`.
 - `web/`: SPA Vue que sirve Rust (hash history, `location.origin`, Bearer). Antes estaba en `desktop/frontend/`.
 - `rust/data/`: catálogos JSON empaquetados (monitores, reglas, registro IP, fabricantes MAC, PSL).
 - `desktop-shell/`: Electron delgado para Rust (bandeja, ventana, pinning de la CA e inyección del Bearer). `lib/runtime.js` es lógica pura con tests.
 - `packaging/deb/`: `build.sh` y los scripts y la unit de cada paquete. `packaging/apt/`: `build_repo.sh`, `fetch_release_debs.sh` e `install.sh`.
-- Docs: `docs/rust-migration.md` (fases), `docs/install.md` (APT), `docs/qa/rust-migration-phase1-2026-12-22.md` (tarjetas).
+- Docs: `docs/rust-migration.md` (fases), `docs/install.md` (APT), `docs/qa/` (tarjetas por fase).
 
 ## Cómo correr y probar
 - Rust: `cd rust && cargo test && cargo clippy --all-targets -- -D warnings`.
@@ -26,6 +26,7 @@ historial, en `5b40f96`). La reimplementación avanza por fases.
 - Docs (lo único que queda en Python): MkDocs con `requirements-docs.txt`.
 
 ## Decisiones
+- Errores con forma Python (`code`). Durante el bloqueo de auth se rechaza también el código correcto (Python lo aceptaba).
 - Solo `wsbuilder` en Rust, fijado `=0.1.1`. Nada de libc ni de otras crates: FFI mínima con `extern "C"` (geteuid).
 - Runtime: servicio systemd como root con capacidades mínimas. Escucha HTTPS en 127.0.0.1:45678 (`/etc/default/sniff4hound`).
 - Código de seguridad nuevo en cada arranque, en `/var/lib/sniff4hound/security-code` (0640, grupo `sniff4hound`).
@@ -35,5 +36,6 @@ historial, en `5b40f96`). La reimplementación avanza por fases.
 
 ## Pendientes
 - Crear el secret `APT_SIGNING_KEY` en el entorno `apt-signing`, limitado a `main` (ver `docs/install.md`). Sin él, docs-pages no publica `/apt` ni `install.sh`.
-- Fases 2–6: store/ORM, captura AF_PACKET y tiempo real, monitores, honeypot y móvil, y paridad (v1.0.0 en stable).
+- Fase 2b: retención, limpieza/compactación, límites, pipeline, exclusiones y exportación. Fases 3–6: captura AF_PACKET y tiempo real, monitores, honeypot y móvil, y paridad (v1.0.0 en stable).
+- Bases antiguas con `auto_vacuum=NONE`: falta la compactación que las convierte (Python `_vacuum_to_incremental`).
 - Probar `install.sh` y los scripts del mantenedor en una VM con root.
