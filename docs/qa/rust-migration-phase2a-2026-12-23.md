@@ -18,7 +18,7 @@ Evidence:
 - test settings_persist_in_the_database: `/api/data/storage` devolvía auto_vacuum 0. `DatabaseOptions.enable_wal` pone journal_mode=WAL antes que los PRAGMA propios, y WAL escribe la cabecera
 Acceptance criteria:
 - una base creada por el runtime informa `auto_vacuum: 2` e `incremental_reclaim: true`
-PR/commit: rama feat/rust-phase2-store (el PR se enlaza al abrirlo)
+PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/427
 Status: verified
 Validation (when fixed): cargo test --locked — 8/8 integración; curl /api/data/storage sobre una base nueva — auto_vacuum 2
 ```
@@ -31,7 +31,7 @@ Evidence:
 - SQLite crea el archivo con 0666 menos el umask; el directorio de datos de un usuario no es necesariamente 0700
 Acceptance criteria:
 - una base nueva se crea 0600 y SQLite hereda ese modo en -wal y -shm
-PR/commit: rama feat/rust-phase2-store
+PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/427
 Status: verified
 Validation (when fixed): test settings_persist_in_the_database comprueba el modo 0600
 ```
@@ -44,7 +44,7 @@ Evidence:
 - `git show 5b40f96:sniff4hound/app.py`, `_guard_request_auth`: autentica antes de consultar RATE_LIMITER
 Acceptance criteria:
 - en Rust, una fuente bloqueada recibe 429 `auth_rate_limited` también con el código correcto
-PR/commit: rama feat/rust-phase2-store
+PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/427
 Status: verified
 Validation (when fixed): test auth_errors_follow_python_contract — 429 con el código correcto tras 5 fallos
 ```
