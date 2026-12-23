@@ -2,18 +2,16 @@
 
 ## Scope
 
-Sniff4Hound keeps the capture pipeline intentionally small:
-
-- `socket` for raw capture
-- `threading` for concurrency
-- `sqlite3` for persistence
-- `wsbuilder` for the HTTP/WebSocket runtime
+Sniff4Hound keeps the runtime intentionally small: one Rust binary whose only
+dependency is [`wsbuilder`](https://crates.io/crates/wsbuilder) (HTTP, TLS,
+WebSocket, SQLite ORM, JSON, crypto). Do not add crates. The console is the
+Vue app in `web/`, and the optional desktop shell is `desktop-shell/`.
 
 ## Workflow
 
 1. Install dependencies and run the app locally.
 2. Make a focused change.
-3. Validate with the available build and compile checks.
+3. Validate: `cargo test`, `cargo clippy -- -D warnings` and `cargo fmt --check` in `rust/`, and `npm test` in `web/` and `desktop-shell/`.
 4. Open a pull request with a concise summary of the behavioral change.
 
 ## Rights and provenance

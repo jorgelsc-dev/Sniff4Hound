@@ -32,13 +32,10 @@ is two reviews wearing one hat, and the bug fix is the one that gets rushed.
 
 ## Tests
 
-The full unit suites do not run on pull requests or auxiliary-branch pushes.
-Every push to `main` runs them through the release gate in `package.yml`.
-Run them locally before opening a PR (`README.md`, "Checks"), or start them in GitHub from
-Actions → Tests → Run workflow on your branch (`tests.yml`: the backend shards
-plus `npm test` for the frontend; the `suite` input picks one or both). Register
-every new `tests/test_*.py` in `.github/test-shards.json`; both the manual run and release gate
-fails if one is missing.
+`rust.yml` runs the Rust runtime and desktop shell checks (fmt, clippy
+`-D warnings`, `cargo test`, `npm test`) on pull requests that touch them, and
+builds the Debian packages. `ci.yml` runs the web console (lint, unit tests,
+build), the landing, the strict docs build and the lockfile check.
 
 ## Required checks
 
@@ -48,12 +45,12 @@ They are listed below by the job name GitHub reports, which is what branch
 protection matches on — not by workflow name:
 
 - `Frontend lint + build` — ESLint with `--max-warnings=0`, production build
-  of `desktop/frontend/`
+  of `web/`
 - `Landing lint + build` — the same for `landing/`. `docs-pages.yml` only runs
   on push to `main`, so without this check a broken landing page would reach
   the published site before anything caught it.
 - `Authorship and provenance` — DCO sign-off and the provenance checklist
-- `Analyze (python)` and `Analyze (javascript)` — CodeQL static analysis.
+- `Analyze (rust)` and `Analyze (javascript-typescript)` — CodeQL static analysis.
   Both jobs carry `if: visibility == 'public'`; on a private repo they are
   skipped rather than run.
 - `dependency-review` — blocks pulling in vulnerable dependencies. It needs
@@ -61,23 +58,14 @@ protection matches on — not by workflow name:
 
 ## Releases
 
-Releases are automatic: every push to `main` runs `package.yml`, which builds
-the Debian package and calls `tests.yml` for all backend shards and frontend
-tests. Publication requires both jobs to succeed. A failing or cancelled
-test/build leaves the previous release as `--latest`; it creates no new tag
-or release. After validation, the publication job creates the
-`vMAJOR.MINOR.PATCH` tag and GitHub release, marking it `--latest`. Nothing is
-tagged by hand. Build and test jobs have read-only repository access; only
-the separate publication job receives `contents: write`.
-
-The version is derived by `sniff4hound/versioning.py` from the Conventional
-Commit subjects since the newest `v*` tag, so write commit subjects
-accordingly (`feat:`, `fix:`, `feat!:` / `BREAKING CHANGE:`). Note that `chore`
-counts as a patch bump, so a dependency merge cuts a release too — batch
-dependency updates into one pull request rather than merging them one by one.
-
-The bumped version is only written inside the workflow run; `pyproject.toml`
-and `sniff4hound/__init__.py` stay at their committed value in the repository.
+Every push to `main` that touches the runtime, the console, the shell or the
+packaging runs `rust.yml`. It builds `sniff4hound` and `sniff4hound-desktop`
+as `1.0.0~next.<UTC timestamp>` and publishes them as a `next-*` prerelease
+(build jobs are read-only; only the publish job gets `contents: write`). It
+then dispatches `docs-pages.yml`, which rebuilds the signed APT repository
+(suite `next`) from the releases. `v*` releases feed the `stable` suite, and
+the first will be `v1.0.0` at feature parity (see
+[docs/rust-migration.md](rust-migration.md)).
 
 ## Security issues
 

@@ -1,15 +1,16 @@
 # Sniff4Hound — contexto
 
 ## Qué es
-Sniffer y honeypot de red para Linux con consola web (Vue 3 + Vuetify). Está
-en plena migración del runtime de Python a Rust (`wsbuilder` como única
-dependencia) y de un `.deb` monolítico a un repositorio APT.
+Sniffer y honeypot de red para Linux con consola web (Vue 3 + Vuetify). El
+runtime es Rust (`wsbuilder` como única dependencia) y se distribuye por un
+repositorio APT firmado. El runtime Python se retiró el 2026-12-23 (está en el
+historial, en `5b40f96`). La reimplementación avanza por fases.
 
 ## Estructura
-- `sniff4hound/`: runtime Python actual (~35k líneas, 114 rutas en `app.py`). Se retira al llegar a la paridad.
+- Python retirado: para portar, lee el original con `git show 5b40f96:sniff4hound/<archivo>.py` (114 rutas en `app.py`, el esquema en `store.py`).
 - `rust/`: runtime Rust. `api.rs` (rutas, `PORTED_ENDPOINTS`), `auth.rs` (código de 8 caracteres y backoff), `tls_store.rs` (CA persistente), `web.rs` (SPA estática y CSP), `config.rs` (env `SNIFF4HOUND_*`). Tests en `rust/tests/api.rs` con `App::dispatch`.
-- `desktop/`: Electron del runtime Python (pesado y elevado). Se retira junto con Python.
-- `desktop/frontend/`: SPA Vue, compartida por ambos runtimes (hash history, `location.origin`, Bearer).
+- `web/`: SPA Vue que sirve Rust (hash history, `location.origin`, Bearer). Antes estaba en `desktop/frontend/`.
+- `rust/data/`: catálogos JSON empaquetados (monitores, reglas, registro IP, fabricantes MAC, PSL).
 - `desktop-shell/`: Electron delgado para Rust (bandeja, ventana, pinning de la CA e inyección del Bearer). `lib/runtime.js` es lógica pura con tests.
 - `packaging/deb/`: `build.sh` y los scripts y la unit de cada paquete. `packaging/apt/`: `build_repo.sh`, `fetch_release_debs.sh` e `install.sh`.
 - Docs: `docs/rust-migration.md` (fases), `docs/install.md` (APT), `docs/qa/rust-migration-phase1-2026-12-22.md` (tarjetas).
@@ -17,11 +18,12 @@ dependencia) y de un `.deb` monolítico a un repositorio APT.
 ## Cómo correr y probar
 - Rust: `cd rust && cargo test && cargo clippy --all-targets -- -D warnings`.
 - Runtime local: `SNIFF4HOUND_DATA_DIR=/tmp/s4h SNIFF4HOUND_PORT=45999 cargo run -- serve`; después `curl --cacert /tmp/s4h/tls/ca.pem https://127.0.0.1:45999/api/health`.
-- Shell: `cd desktop-shell && npm ci && npm test`. Para abrirlo, `SNIFF4HOUND_DATA_DIR=... SNIFF4HOUND_PORT=... npm run dev`. `npm ci` no descarga el binario de Electron (npm 12 bloquea install scripts); sirve el de `desktop/node_modules/electron/dist/electron`.
+- Shell: `cd desktop-shell && npm ci && npm test`. Para abrirlo, `SNIFF4HOUND_DATA_DIR=... SNIFF4HOUND_PORT=... npm run dev`. `npm ci` no descarga el binario de Electron (npm 12 bloquea install scripts); Usa `npm rebuild electron` o un Electron ya instalado.
 - Para verificarlo por CDP, usa `SNIFF4HOUND_DESKTOP_DEBUG_PORT=9224`.
 - Paquetes: `packaging/deb/build.sh` genera `dist/apt/` (`SKIP_FRONTEND=1` reutiliza `dist/`).
 - Repo APT de prueba: `ALLOW_UNSIGNED=1` o una clave desechable con `APT_SIGNING_KEY`, más `APT_CONFIG` para un apt aislado.
-- Python: `python -m unittest discover -t . -s tests -q`.
+- Web: `cd web && npm ci && npm test && npm run build`.
+- Docs (lo único que queda en Python): MkDocs con `requirements-docs.txt`.
 
 ## Decisiones
 - Solo `wsbuilder` en Rust, fijado `=0.1.1`. Nada de libc ni de otras crates: FFI mínima con `extern "C"` (geteuid).
@@ -33,5 +35,5 @@ dependencia) y de un `.deb` monolítico a un repositorio APT.
 
 ## Pendientes
 - Crear el secret `APT_SIGNING_KEY` en el entorno `apt-signing`, limitado a `main` (ver `docs/install.md`). Sin él, docs-pages no publica `/apt` ni `install.sh`.
-- Fases 2–6: store/ORM, captura AF_PACKET y tiempo real, monitores, honeypot y móvil, paridad y retirada de Python/Electron.
+- Fases 2–6: store/ORM, captura AF_PACKET y tiempo real, monitores, honeypot y móvil, y paridad (v1.0.0 en stable).
 - Probar `install.sh` y los scripts del mantenedor en una VM con root.

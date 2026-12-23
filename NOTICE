@@ -29,7 +29,7 @@ Important limits and protections:
    says so.
 
 5. Third-party material
-   desktop/frontend/src/utils/productLogos.js contains the vector paths and brand
+   web/src/utils/productLogos.js contains the vector paths and brand
    colours of software and hardware logos (Nginx, Apache, Cisco, MikroTik, ...)
    taken from Simple Icons 16.34.0 (https://simpleicons.org), which is released
    under CC0 1.0 Universal. The logos themselves are trademarks of their

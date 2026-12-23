@@ -11,7 +11,7 @@ fi
 
 gh repo edit "$REPO" \
   --description "Native Python packet sniffer with SQLite persistence, live statistics, and an HTTP/WebSocket runtime powered by wsbuilder." \
-  --add-topic python \
+  --add-topic rust \
   --add-topic cybersecurity \
   --add-topic network-scanner \
   --add-topic port-scanner \

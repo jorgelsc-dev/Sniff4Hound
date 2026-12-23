@@ -13,6 +13,7 @@ on:
       - "rust/**"
       - "desktop-shell/**"
       - "packaging/**"
+      - "web/**"
       - ".github/workflows/rust.yml"
   push:
     branches:
@@ -21,7 +22,7 @@ on:
       - "rust/**"
       - "desktop-shell/**"
       - "packaging/**"
-      - "desktop/frontend/**"
+      - "web/**"
       - ".github/workflows/rust.yml"
   workflow_dispatch:
 
@@ -67,7 +68,7 @@ jobs:
         run: |
           for f in packaging/deb/build.sh packaging/apt/build_repo.sh packaging/apt/fetch_release_debs.sh; do bash -n "$f"; done
           for f in packaging/apt/install.sh packaging/deb/*/postinst packaging/deb/*/postrm packaging/deb/*/prerm; do sh -n "$f"; done
-          python3 scripts/check_lockfile_registries.py desktop-shell/package-lock.json
+          node scripts/check-lockfile-registries.mjs desktop-shell/package-lock.json
 
   package:
     name: Build Rust Debian packages
@@ -86,7 +87,7 @@ jobs:
           node-version: "22"
           cache: npm
           cache-dependency-path: |
-            desktop/frontend/package-lock.json
+            web/package-lock.json
             desktop-shell/package-lock.json
 
       - name: Version

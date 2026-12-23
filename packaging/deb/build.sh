@@ -6,7 +6,7 @@
 # VERSION (Debian version) defaults to 1.0.0~next.<UTC timestamp>: above
 # every 0.x Python release, below the first stable Rust release.
 # SKIP_DESKTOP=1 builds only the runtime package. SKIP_FRONTEND=1 reuses an
-# existing desktop/frontend/dist.
+# existing web/dist.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -56,15 +56,15 @@ BIN="$ROOT_DIR/rust/target/release/sniff4hound"
 
 if [[ "${SKIP_FRONTEND:-0}" != "1" ]]; then
   echo "[build] consola web (Vue)"
-  (cd desktop/frontend && npm ci --no-audit --no-fund && npm run build)
+  (cd web && npm ci --no-audit --no-fund && npm run build)
 fi
-[[ -f desktop/frontend/dist/index.html ]] || { echo "Falta desktop/frontend/dist (npm run build)" >&2; exit 1; }
+[[ -f web/dist/index.html ]] || { echo "Falta web/dist (npm run build)" >&2; exit 1; }
 
 R="$BUILD_DIR/sniff4hound"
 install -d "$R/DEBIAN" "$R/usr/bin" "$R/usr/share/sniff4hound/web" "$R/lib/systemd/system" \
   "$R/etc/default" "$R/usr/share/polkit-1/rules.d" "$R/usr/share/doc/sniff4hound"
 install -m 0755 "$BIN" "$R/usr/bin/sniff4hound"
-cp -a desktop/frontend/dist/. "$R/usr/share/sniff4hound/web/"
+cp -a web/dist/. "$R/usr/share/sniff4hound/web/"
 find "$R/usr/share/sniff4hound/web" -type d -exec chmod 0755 {} + -o -type f -exec chmod 0644 {} +
 install -m 0644 "$PKG_DIR/sniff4hound/sniff4hound.service" "$R/lib/systemd/system/sniff4hound.service"
 install -m 0644 "$PKG_DIR/sniff4hound/default" "$R/etc/default/sniff4hound"
