@@ -12,6 +12,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ALLOWED_PREFIX = "https://registry.npmjs.org/";
+const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 function trackedLockfiles() {
@@ -33,14 +34,27 @@ export function badEntries(data) {
       bad.push([name, "malformed entry"]);
       continue;
     }
-    if (entry.link || entry.inBundle) continue; // workspace links and bundled deps have no tarball
     const resolved = entry.resolved;
-    if (!name.includes("node_modules/")) continue; // local workspace folders
-    if (!resolved) {
-      bad.push([name, "no resolved URL"]);
+    if (resolved !== undefined && typeof resolved !== "string") {
+      bad.push([name, "malformed resolved"]);
       continue;
     }
-    if (!resolved.startsWith(ALLOWED_PREFIX)) bad.push([name, resolved]);
+    // A `resolved` value is always checked, whatever flags the entry carries:
+    // registry URLs must use the official registry, and link targets must be
+    // relative paths inside the repository, never a URL.
+    if (resolved && SCHEME.test(resolved)) {
+      if (entry.link || !resolved.startsWith(ALLOWED_PREFIX)) bad.push([name, resolved]);
+      continue;
+    }
+    if (entry.link) continue; // workspace link to a local folder
+    if (!name.includes("node_modules/")) continue; // local workspace folders
+    if (resolved) {
+      bad.push([name, resolved]); // a non-URL resolved under node_modules
+      continue;
+    }
+    // Only a dependency bundled inside another package may lack a tarball URL.
+    if (entry.inBundle && name.split("node_modules/").length > 2) continue;
+    bad.push([name, "no resolved URL"]);
   }
   return bad;
 }
