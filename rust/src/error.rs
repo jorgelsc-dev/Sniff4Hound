@@ -15,6 +15,8 @@ pub enum ApiError {
     NotFound(String),
     /// 500 `internal_error`: the database failed; the detail goes to the log.
     Internal(String),
+    /// 501 `not_implemented`: not ported to the Rust runtime yet.
+    NotImplemented(String),
 }
 
 pub type ApiResult = Result<Json, ApiError>;
@@ -35,6 +37,7 @@ impl ApiError {
             ApiError::Invalid(message) => error_response(400, "invalid_request", &message),
             ApiError::InvalidJson(message) => error_response(400, "invalid_json", &message),
             ApiError::NotFound(message) => error_response(404, "not_found", &message),
+            ApiError::NotImplemented(message) => error_response(501, "not_implemented", &message),
             ApiError::Internal(detail) => {
                 eprintln!("[sniff4hound] error interno: {detail}");
                 error_response(500, "internal_error", "Error interno del runtime")

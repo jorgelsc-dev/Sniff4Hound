@@ -83,7 +83,7 @@ pub fn literal_packet_text_pattern(value: &str) -> String {
     )
 }
 
-fn normalize_domain(value: &str) -> String {
+pub(crate) fn normalize_domain(value: &str) -> String {
     let lowered = value.trim_end_matches('.').to_lowercase();
     let labels: Result<Vec<String>, _> = lowered
         .split('.')

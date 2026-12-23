@@ -472,24 +472,51 @@ pub fn clear_detections(store: &Store, scope: &str) -> Result<Json, ApiError> {
 /// bounded bites (never a whole-file VACUUM, which would hold the write
 /// lock for the whole rewrite). Python `purge_capture_data`.
 pub fn purge_capture_data(store: &Store) -> Result<Json, ApiError> {
+    purge_capture_data_with(store, &|_| {})
+}
+
+/// [`purge_capture_data`], reporting each step to `progress` (the console's
+/// `data_clear_progress` bar): `deleting` per table, `compacting` while the
+/// free pages are reclaimed, then `done`.
+pub fn purge_capture_data_with(store: &Store, progress: &dyn Fn(Json)) -> Result<Json, ApiError> {
+    let mut rows_total = 0i64;
+    for table in CAPTURE_DATA_TABLES {
+        rows_total += store.count(table).unwrap_or(0);
+    }
+    let mut rows_done = 0i64;
+    progress(
+        obj! { "phase" => "deleting", "table" => Json::Null, "rows_done" => 0, "rows_total" => rows_total },
+    );
     let mut deleted = Json::object();
     store.db().transaction(|db| -> Result<(), DbError> {
         for table in CAPTURE_DATA_TABLES {
-            deleted.set(
-                table,
-                rowcount(db, &format!("DELETE FROM {table}"), &[]).unwrap_or(0),
-            );
+            let count = rowcount(db, &format!("DELETE FROM {table}"), &[]).unwrap_or(0);
+            deleted.set(table, count);
+            rows_done += count;
+            progress(obj! { "phase" => "deleting", "table" => *table, "rows_done" => rows_done, "rows_total" => rows_total });
         }
         let _ = db.execute("DELETE FROM sqlite_sequence", &[]);
         Ok(())
     })?;
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while store.pragma_int("freelist_count") > 0 && Instant::now() < deadline {
-        if reclaim_free_pages(store, 2000) == 0 {
-            break;
+    let pages_total = store.pragma_int("freelist_count");
+    if pages_total > 0 {
+        progress(obj! { "phase" => "compacting", "pages_done" => 0, "pages_total" => pages_total });
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while store.pragma_int("freelist_count") > 0 && Instant::now() < deadline {
+            let reclaimed = reclaim_free_pages(store, 2000);
+            let remaining = store.pragma_int("freelist_count");
+            progress(obj! {
+                "phase" => "compacting",
+                "pages_done" => (pages_total - remaining).max(0),
+                "pages_total" => pages_total,
+            });
+            if reclaimed == 0 {
+                break;
+            }
         }
     }
     let _ = store.db().checkpoint("TRUNCATE");
+    progress(obj! { "phase" => "done", "rows_done" => rows_done, "rows_total" => rows_total });
     Ok(deleted)
 }
 
@@ -731,7 +758,28 @@ mod tests {
                 &params![now.as_str()],
             )
             .unwrap();
-        let out = purge_capture_data(&store).unwrap();
+        let phases = std::sync::Mutex::new(Vec::new());
+        let out = purge_capture_data_with(&store, &|status: Json| {
+            phases.lock().unwrap().push(status);
+        })
+        .unwrap();
+        let phases = phases.into_inner().unwrap();
+        let first = &phases[0];
+        assert_eq!(first.get("phase").and_then(Json::as_str), Some("deleting"));
+        let total = first.get("rows_total").and_then(Json::as_i64).unwrap();
+        assert!(total >= 2, "{total}");
+        let last = phases.last().unwrap();
+        assert_eq!(last.get("phase").and_then(Json::as_str), Some("done"));
+        assert_eq!(last.get("rows_done").and_then(Json::as_i64), Some(total));
+        assert_eq!(
+            phases.len(),
+            CAPTURE_DATA_TABLES.len()
+                + 2
+                + phases
+                    .iter()
+                    .filter(|p| p.get("phase").and_then(Json::as_str) == Some("compacting"))
+                    .count()
+        );
         assert_eq!(out.get("packets").and_then(Json::as_i64), Some(1));
         assert_eq!(out.get("arp_events").and_then(Json::as_i64), Some(1));
         assert_eq!(
