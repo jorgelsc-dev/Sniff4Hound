@@ -15,16 +15,32 @@ const ALLOWED_PREFIX = "https://registry.npmjs.org/";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 function trackedLockfiles() {
-  const out = execFileSync("git", ["ls-files", "-z", "--", "*package-lock.json"], { cwd: ROOT });
+  const out = execFileSync("git", ["ls-files", "-z", "--", "*package-lock.json", "*npm-shrinkwrap.json"], { cwd: ROOT });
   return out.toString().split("\0").filter(Boolean).map((name) => path.join(ROOT, name));
 }
 
+// Fails closed: only lockfileVersion 2/3 (the `packages` map) is understood,
+// and a package entry that should have come from a registry but names no
+// `resolved` URL is reported rather than skipped.
 export function badEntries(data) {
+  if (![2, 3].includes(data && data.lockfileVersion) || !data.packages || typeof data.packages !== "object") {
+    return [["<lockfile>", `unsupported lockfileVersion ${data && data.lockfileVersion} (need 2 or 3 with "packages")`]];
+  }
   const bad = [];
-  for (const [name, entry] of Object.entries(data.packages || {})) {
-    const resolved = entry && typeof entry === "object" ? entry.resolved : null;
-    if (!resolved || resolved.startsWith("file:")) continue;
-    if (!resolved.startsWith(ALLOWED_PREFIX)) bad.push([name || "<root>", resolved]);
+  for (const [name, entry] of Object.entries(data.packages)) {
+    if (name === "") continue; // the root project itself
+    if (!entry || typeof entry !== "object") {
+      bad.push([name, "malformed entry"]);
+      continue;
+    }
+    if (entry.link || entry.inBundle) continue; // workspace links and bundled deps have no tarball
+    const resolved = entry.resolved;
+    if (!name.includes("node_modules/")) continue; // local workspace folders
+    if (!resolved) {
+      bad.push([name, "no resolved URL"]);
+      continue;
+    }
+    if (!resolved.startsWith(ALLOWED_PREFIX)) bad.push([name, resolved]);
   }
   return bad;
 }
