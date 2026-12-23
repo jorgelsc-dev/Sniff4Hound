@@ -52,6 +52,82 @@ pub fn request_token(request: &Request) -> Option<String> {
         .filter(|t| !t.is_empty())
 }
 
+/// Methods that change state: only these are refused from a foreign origin.
+const STATE_CHANGING_METHODS: [&str; 4] = ["POST", "PUT", "PATCH", "DELETE"];
+
+/// `(scheme, host, port)` of an `Origin` or `Referer` value (Python
+/// `_origin_tuple`); `None` for `null`, an opaque origin or anything that is
+/// not http(s).
+pub fn origin_tuple(value: &str) -> Option<(String, String, u16)> {
+    let text = value.trim();
+    let (scheme, rest) = text.split_once("://")?;
+    let scheme = scheme.to_ascii_lowercase();
+    let default_port = match scheme.as_str() {
+        "https" => 443,
+        "http" => 80,
+        _ => return None,
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let authority = authority.rsplit('@').next().unwrap_or("");
+    let (host, port) = if let Some(inner) = authority.strip_prefix('[') {
+        let (host, after) = inner.split_once(']')?;
+        (format!("[{host}]"), after.strip_prefix(':'))
+    } else {
+        match authority.rsplit_once(':') {
+            Some((host, port)) => (host.to_string(), Some(port)),
+            None => (authority.to_string(), None),
+        }
+    };
+    if host.is_empty() || host == "[]" {
+        return None;
+    }
+    let port = match port {
+        None | Some("") => default_port,
+        Some(p) if p.bytes().all(|b| b.is_ascii_digit()) => p.parse().ok()?,
+        Some(_) => return None,
+    };
+    Some((scheme, host.to_ascii_lowercase(), port))
+}
+
+/// Whether a request comes from the console's own origin. A request with
+/// no `Origin` (nor `Referer`) is a non-browser client and passes; one that
+/// names another origin, or an opaque one, does not. The expected origin is
+/// the `Host` this server was addressed by, always over https; forwarded
+/// headers are never trusted (Python `_request_host_origin`).
+pub fn same_origin(request: &Request) -> bool {
+    let supplied = request
+        .header("origin")
+        .filter(|v| !v.trim().is_empty())
+        .or_else(|| request.header("referer").filter(|v| !v.trim().is_empty()));
+    let Some(supplied) = supplied else {
+        return true;
+    };
+    let expected = request
+        .header("host")
+        .map(|host| host.split(',').next().unwrap_or("").trim().to_string())
+        .and_then(|host| origin_tuple(&format!("https://{host}")));
+    matches!((origin_tuple(supplied), expected), (Some(a), Some(b)) if a == b)
+}
+
+/// Python `_guard_request_origin`: refuses a state-changing request sent
+/// from another origin.
+pub fn guard_origin(request: &Request) -> Option<Response> {
+    let method = request.method.to_ascii_uppercase();
+    if !STATE_CHANGING_METHODS.contains(&method.as_str()) || same_origin(request) {
+        return None;
+    }
+    Some(bad_origin())
+}
+
+pub fn bad_origin() -> Response {
+    Response::json(&obj! {
+        "status" => "error",
+        "code" => "bad_origin",
+        "message" => "No se permiten cambios desde este origen.",
+    })
+    .status(403)
+}
+
 struct Failures {
     count: u32,
     first: Instant,
@@ -219,6 +295,48 @@ impl Auth {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn origin_tuples() {
+        let t = |v: &str| origin_tuple(v);
+        assert_eq!(
+            t("https://127.0.0.1:9443"),
+            Some(("https".into(), "127.0.0.1".into(), 9443))
+        );
+        assert_eq!(
+            t("HTTPS://Sensor.Local/x?y"),
+            Some(("https".into(), "sensor.local".into(), 443))
+        );
+        assert_eq!(
+            t("http://[::1]:8080/"),
+            Some(("http".into(), "[::1]".into(), 8080))
+        );
+        assert_eq!(t("null"), None);
+        assert_eq!(t("app://shell"), None);
+        assert_eq!(t("https://host:port"), None);
+    }
+
+    #[test]
+    fn origin_guard() {
+        let req = |method: &str, origin: Option<&str>| {
+            let mut r = Request::new(method, "/api/runtime/").with_header("Host", "127.0.0.1:9443");
+            if let Some(origin) = origin {
+                r = r.with_header("Origin", origin);
+            }
+            r
+        };
+        assert!(guard_origin(&req("POST", None)).is_none());
+        assert!(guard_origin(&req("POST", Some("https://127.0.0.1:9443"))).is_none());
+        assert!(guard_origin(&req("GET", Some("https://evil.example"))).is_none());
+        let denied = guard_origin(&req("POST", Some("https://evil.example"))).unwrap();
+        assert_eq!(denied.status, 403);
+        assert!(guard_origin(&req("DELETE", Some("http://127.0.0.1:9443"))).is_some());
+        assert!(guard_origin(&req("POST", Some("null"))).is_some());
+        let referer = Request::new("POST", "/api/runtime/")
+            .with_header("Host", "127.0.0.1:9443")
+            .with_header("Referer", "https://evil.example/page");
+        assert!(guard_origin(&referer).is_some());
+    }
 
     #[test]
     fn generated_codes_are_valid_and_differ() {
