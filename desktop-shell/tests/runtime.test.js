@@ -42,7 +42,12 @@ test("security code must have the runtime's format", () => {
 
 test("offline page CSP hash matches its inline script", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "offline.html"), "utf8");
-  const script = /<script\b[^>]*>([\s\S]*?)<\/script\s*>/i.exec(html)[1];
+  // offline.html is our own file with exactly one inline script; plain
+  // string offsets, not an HTML parser, are enough to hash its body.
+  const open = "<script>";
+  const start = html.indexOf(open) + open.length;
+  const script = html.slice(start, html.indexOf("</script>", start));
+  assert.ok(start > open.length - 1 && script.length > 0);
   const digest = crypto.createHash("sha256").update(script).digest("base64");
   assert.ok(html.includes(`'sha256-${digest}'`));
 });
