@@ -1,7 +1,10 @@
 use std::process::ExitCode;
 
 use sniff4hound::config::Config;
-use sniff4hound::{api, build_app, prepare_security_code, tls_store};
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+
+use sniff4hound::{api, build_app_with, open_store, prepare_security_code, retention, tls_store};
 
 const USAGE: &str = "Uso: sniff4hound [serve|ca-path|url|version|help]
 
@@ -11,11 +14,20 @@ const USAGE: &str = "Uso: sniff4hound [serve|ca-path|url|version|help]
   version   Muestra la versión.
 
 Variables: SNIFF4HOUND_HOST, SNIFF4HOUND_PORT, SNIFF4HOUND_DATA_DIR,
-SNIFF4HOUND_WEB_DIR, SNIFF4HOUND_REQUIRE_AUTH, SNIFF4HOUND_SECURITY_CODE.";
+SNIFF4HOUND_WEB_DIR, SNIFF4HOUND_REQUIRE_AUTH, SNIFF4HOUND_SECURITY_CODE,
+SNIFF4HOUND_DB_PATH, SNIFF4HOUND_RETENTION_DAYS, SNIFF4HOUND_RETENTION_ALERT_DAYS,
+SNIFF4HOUND_RETENTION_MAX_PACKETS, SNIFF4HOUND_RETENTION_INTERVAL_SECONDS.";
 
 fn serve(config: Config) -> Result<(), String> {
     let code = prepare_security_code(&config)?;
-    let app = build_app(&config, code)?;
+    let store = open_store(&config)?;
+    let stop = Arc::new(AtomicBool::new(false));
+    let sweeper = retention::spawn_sweeper(
+        store.clone(),
+        config.honeypot_events_path(),
+        Arc::clone(&stop),
+    );
+    let app = build_app_with(&config, code, store)?;
     let addr = std::net::SocketAddr::new(config.host, config.port);
     eprintln!(
         "[sniff4hound] runtime Rust {} en {}",
@@ -32,8 +44,12 @@ fn serve(config: Config) -> Result<(), String> {
             config.security_code_path().display()
         );
     }
-    app.run(addr)
-        .map_err(|e| format!("no se pudo escuchar en {addr}: {e}"))
+    let result = app
+        .run(addr)
+        .map_err(|e| format!("no se pudo escuchar en {addr}: {e}"));
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    let _ = sweeper.join();
+    result
 }
 
 fn main() -> ExitCode {

@@ -86,8 +86,9 @@ Evidence:
 - Python lo resolvía con `_vacuum_to_incremental` desde `POST /api/data/compact/`, que todavía no está portado
 Acceptance criteria:
 - en la fase 2b, `/api/data/compact/` deja la base en auto_vacuum 2
-PR/commit: N/A — fase 2b
-Status: new
+PR/commit: fase 2b (ver qa/rust-migration-phase2b-2026-12-23.md)
+Status: verified
+Validation (when fixed): test old_databases_are_converted_to_incremental_vacuum y data_lifecycle_routes — auto_vacuum 2
 ```
 
 ```text

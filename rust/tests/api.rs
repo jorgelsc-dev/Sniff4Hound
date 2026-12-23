@@ -316,3 +316,149 @@ fn settings_persist_in_the_database() {
     assert_eq!(location.get("label").and_then(Json::as_str), Some("Lab"));
     std::fs::remove_dir_all(data).unwrap();
 }
+
+#[test]
+fn data_lifecycle_routes() {
+    let (app, data) = app("lifecycle", true);
+    let (status, retention) = send(
+        &app,
+        "POST",
+        "/api/data/retention",
+        r#"{"retention_days":3}"#,
+    );
+    assert_eq!(status, 200);
+    assert_eq!(
+        retention.get("retention_days").and_then(Json::as_i64),
+        Some(3)
+    );
+    let (status, bad) = send(
+        &app,
+        "POST",
+        "/api/data/retention",
+        r#"{"retention_days":true}"#,
+    );
+    assert_eq!(
+        (status, bad.get("message").and_then(Json::as_str)),
+        (400, Some("retention_days must be an integer"))
+    );
+
+    let (status, cleared) = send(&app, "POST", "/api/data/clear/", r#"{"scope":"monitors"}"#);
+    assert_eq!(status, 200);
+    assert_eq!(cleared.get("scope").and_then(Json::as_str), Some("sniffer"));
+    assert!(cleared.get("honeypot_events").is_none());
+    let (_, everything) = send(
+        &app,
+        "POST",
+        "/api/data/clear/",
+        r#"{"scope":"everything"}"#,
+    );
+    assert_eq!(everything.get("packets").and_then(Json::as_i64), Some(0));
+    assert_eq!(
+        everything
+            .get("honeypot_events")
+            .and_then(|h| h.get("dns_queries"))
+            .and_then(Json::as_i64),
+        Some(0)
+    );
+    let (status, _) = send(&app, "POST", "/api/data/clear/", r#"{"scope":"nope"}"#);
+    assert_eq!(status, 400);
+
+    let (status, compact) = send(&app, "POST", "/api/data/compact/", "");
+    assert_eq!(status, 200);
+    assert_eq!(
+        compact.get("state").and_then(Json::as_str),
+        Some("compacted")
+    );
+    assert_eq!(
+        compact
+            .get("after")
+            .and_then(|a| a.get("auto_vacuum"))
+            .and_then(Json::as_i64),
+        Some(2)
+    );
+
+    let (_, preview) = send(&app, "POST", "/api/history/clear", r#"{"scope":"dns"}"#);
+    assert_eq!(
+        preview.get("status").and_then(Json::as_str),
+        Some("confirm_required")
+    );
+    let (status, _) = send(&app, "POST", "/api/history/clear", r#"{"confirm":"yes"}"#);
+    assert_eq!(status, 400);
+    let (_, done) = send(
+        &app,
+        "POST",
+        "/api/history/clear",
+        r#"{"scope":"all","confirm":true}"#,
+    );
+    assert_eq!(done.get("status").and_then(Json::as_str), Some("ok"));
+    std::fs::remove_dir_all(data).unwrap();
+}
+
+#[test]
+fn capture_settings_routes() {
+    let (app, data) = app("capturesettings", true);
+    let (_, limits) = send(&app, "POST", "/api/limits", r#"{"cpu_percent":40}"#);
+    assert_eq!(
+        limits
+            .get("config")
+            .and_then(|c| c.get("cpu_percent"))
+            .and_then(Json::as_i64),
+        Some(40)
+    );
+    let (_, reset) = send(&app, "POST", "/api/limits/reset", "");
+    assert_eq!(
+        reset
+            .get("state")
+            .and_then(|s| s.get("counters"))
+            .and_then(|c| c.get("trips"))
+            .and_then(Json::as_i64),
+        Some(0)
+    );
+    let (status, pipeline) = send(
+        &app,
+        "POST",
+        "/api/pipeline/config",
+        r#"{"cache_limit":50000}"#,
+    );
+    assert_eq!(status, 200);
+    assert_eq!(
+        pipeline.get("cache_limit").and_then(Json::as_i64),
+        Some(50000)
+    );
+    let (status, excl) = send(
+        &app,
+        "POST",
+        "/api/detection/exclusions",
+        r#"{"exclusion_filters":{"ip_types":["multicast"],"ports":[5353]}}"#,
+    );
+    assert_eq!(status, 200);
+    let (_, excl_get) = send(&app, "GET", "/api/detection/exclusions", "");
+    assert_eq!(excl_get.dump(), excl.dump());
+    let (status, _) = send(
+        &app,
+        "POST",
+        "/api/detection/exclusions",
+        r#"{"exclusion_filters":{"cidrs":["x"]}}"#,
+    );
+    assert_eq!(status, 400);
+    std::fs::remove_dir_all(data).unwrap();
+}
+
+#[test]
+fn old_databases_are_converted_to_incremental_vacuum() {
+    let data = temp_dir("autovacuum");
+    let path = data.join("Sniff4Hound.db");
+    {
+        let db = wsbuilder::orm::Database::open(path.to_str().unwrap()).unwrap();
+        db.execute("CREATE TABLE legacy (x INTEGER)", &[]).unwrap();
+        let mode = db
+            .get_pragma("auto_vacuum")
+            .unwrap()
+            .and_then(|v| v.as_i64());
+        assert_eq!(mode, Some(0));
+    }
+    let (app, _) = reopen(&data);
+    let (_, storage) = send(&app, "GET", "/api/data/storage", "");
+    assert_eq!(storage.get("auto_vacuum").and_then(Json::as_i64), Some(2));
+    std::fs::remove_dir_all(data).unwrap();
+}

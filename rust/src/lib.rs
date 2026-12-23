@@ -10,6 +10,8 @@ pub mod config;
 pub mod error;
 pub mod fsutil;
 pub mod lists;
+pub mod retention;
+pub mod settings;
 pub mod store;
 pub mod tls_store;
 pub mod web;
@@ -37,8 +39,26 @@ pub fn prepare_security_code(config: &Config) -> Result<String, String> {
     Ok(code)
 }
 
+/// Opens the database and, once, converts an old `auto_vacuum=NONE` file.
+pub fn open_store(config: &Config) -> Result<store::Store, String> {
+    let store = store::Store::open(&config.database_path())?;
+    let migration = retention::ensure_incremental_autovacuum(&store);
+    if migration.get("state").and_then(wsbuilder::Json::as_str) == Some("compacted") {
+        eprintln!(
+            "[sniff4hound] base convertida a auto_vacuum=INCREMENTAL: {}",
+            migration.dump()
+        );
+    }
+    Ok(store)
+}
+
 /// Builds the app (routes + TLS) without binding a socket.
 pub fn build_app(config: &Config, code: String) -> Result<App, String> {
+    build_app_with(config, code, open_store(config)?)
+}
+
+/// [`build_app`] on an already open store (shared with the retention sweep).
+pub fn build_app_with(config: &Config, code: String, store: store::Store) -> Result<App, String> {
     let ca = tls_store::load_or_create_ca(&config.tls_dir())?;
     let ca_pem = ca.certificate_pem().to_string();
     let web = match &config.web_dir {
@@ -51,10 +71,10 @@ pub fn build_app(config: &Config, code: String) -> Result<App, String> {
         },
         None => None,
     };
-    let store = store::Store::open(&config.database_path())?;
     let state = Arc::new(State {
         auth: Auth::new(code, config.require_auth),
         store,
+        honeypot_events: config.honeypot_events_path(),
         ca_pem,
         web,
         mode: "sniffer".into(),

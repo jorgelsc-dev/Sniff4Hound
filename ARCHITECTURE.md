@@ -49,6 +49,8 @@ opcional.
 | `error.rs` | Contrato de errores de Python y lectura del cuerpo JSON |
 | `store.rs` | SQLite (ORM de wsbuilder): esquema, `runtime_config`, ubicación, ámbitos, historial |
 | `lists.rs` | Blacklist/whitelist, espejo en `monitors`, purga por IP |
+| `retention.rs` | Retención y su barrido, limpieza, compactación, conversión `auto_vacuum` |
+| `settings.rs` | Límites de recursos, pipeline y filtros de exclusión |
 | `web.rs` | Consola estática, resolución segura de rutas, CSP |
 
 El progreso y el orden de las fases están en
