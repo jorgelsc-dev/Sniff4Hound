@@ -30,12 +30,14 @@ Severity: medium — guarda payloads capturados; con 0644, cualquier usuario loc
 Evidence:
 - SQLite crea el archivo con 0666 menos el umask; el directorio de datos de un usuario no es necesariamente 0700
 - revisión de seguridad automática del primer commit de #427: una base que ya existía (las de Python son 0644) mantenía su modo
+- segunda revisión: comprobar por ruta y luego hacer chmod deja una carrera (TOCTOU) con enlaces simbólicos
 Acceptance criteria:
 - una base nueva se crea 0600 y SQLite hereda ese modo en -wal y -shm
-- al abrir, la base y sus -wal/-shm existentes pasan a 0600; si alguno es un enlace simbólico o no es un archivo normal, el arranque falla
+- al abrir, cada archivo se abre una sola vez con O_NOFOLLOW, y las comprobaciones (archivo normal, del usuario efectivo, un solo enlace) y el chmod 0600 se hacen sobre ese descriptor; si una falla, el arranque se detiene
+- el directorio debe ser del usuario o de root. Si es propio y tiene escritura de grupo u otros (umask 002), se le quita; si es de root y la tiene (p. ej. /tmp), el arranque se detiene. Los directorios que faltan se crean 0700
 PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/427
 Status: verified
-Validation (when fixed): tests settings_persist_in_the_database y open_tightens_existing_files_and_refuses_symlinks — ok
+Validation (when fixed): tests settings_persist_in_the_database y open_tightens_existing_files_and_refuses_symlinks (enlace simbólico, enlace duro, directorio 0777) — ok; copia de una base Python 0644 — pasa a 0600 con -wal/-shm en 0600
 ```
 
 ```text

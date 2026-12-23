@@ -329,47 +329,90 @@ pub fn utc_now() -> String {
     wsbuilder::pki::isoformat(wsbuilder::timeutil::now_unix() as i64)
 }
 
-/// Makes sure the database and its `-wal`/`-shm` files are private
-/// regular files before SQLite opens them: they hold captured payloads.
-/// A new database is created 0600 (SQLite gives its side files the same
-/// mode); an existing one, such as a 0644 database left by the Python
-/// runtime, is tightened to 0600. A symlink or anything that is not a
-/// regular file stops the startup instead of being followed.
+/// `O_NOFOLLOW` (it differs between architectures; std has no constant).
+#[cfg(any(target_arch = "aarch64", target_arch = "arm"))]
+const O_NOFOLLOW: i32 = 0o100000;
+#[cfg(not(any(target_arch = "aarch64", target_arch = "arm")))]
+const O_NOFOLLOW: i32 = 0o400000;
+const O_NONBLOCK: i32 = 0o4000;
+
+fn refuse(file: &Path, why: &str) -> std::io::Error {
+    std::io::Error::other(format!("{}: {why}", file.display()))
+}
+
+/// Makes sure the database and its `-wal`/`-shm` files are private before
+/// SQLite opens them: they hold captured payloads.
+///
+/// The directory must belong to this user or root and not be writable by
+/// group or others, so nobody else can swap a file between this check and
+/// SQLite reopening it by path. Missing directories are created 0700. Each file is opened once with `O_NOFOLLOW`,
+/// and the checks (regular file, owned by this user, a single link) and the
+/// `chmod 0600` act on that descriptor. A new database is created 0600, and
+/// SQLite gives its side files the same mode. An existing one, such as a
+/// 0644 database left by the Python runtime, is tightened to 0600.
 fn create_private(path: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent)?;
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+    let parent = match path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        Some(parent) => parent.to_path_buf(),
+        None => PathBuf::from("."),
+    };
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&parent)?;
+    let uid = crate::config::effective_uid();
+    let dir = std::fs::metadata(&parent)?;
+    if dir.uid() != uid && dir.uid() != 0 {
+        return Err(refuse(
+            &parent,
+            "el directorio de la base es de otro usuario",
+        ));
     }
-    match std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)
-    {
-        Ok(_) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(e) => return Err(e),
+    if dir.mode() & 0o022 != 0 {
+        if dir.uid() != uid {
+            return Err(refuse(
+                &parent,
+                "el directorio de la base admite escritura de grupo u otros",
+            ));
+        }
+        // Our own directory, made group-writable by a 002 umask: drop
+        // those bits rather than refuse to start.
+        std::fs::set_permissions(
+            &parent,
+            std::fs::Permissions::from_mode(dir.mode() & 0o7755),
+        )?;
     }
-    let mut files = vec![path.to_path_buf()];
+    let mut files = vec![(path.to_path_buf(), true)];
     for suffix in ["-wal", "-shm"] {
         let mut name = path.as_os_str().to_owned();
         name.push(suffix);
-        files.push(PathBuf::from(name));
+        files.push((PathBuf::from(name), false));
     }
-    for file in files {
-        let meta = match std::fs::symlink_metadata(&file) {
-            Ok(meta) => meta,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(e),
+    for (file, create) in files {
+        let handle = std::fs::OpenOptions::new()
+            .read(true)
+            .write(create)
+            .create(create)
+            .mode(0o600)
+            .custom_flags(O_NOFOLLOW | O_NONBLOCK)
+            .open(&file);
+        let handle = match handle {
+            Ok(handle) => handle,
+            Err(e) if !create && e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(refuse(&file, &format!("{e} (¿enlace simbólico?)"))),
         };
+        let meta = handle.metadata()?;
         if !meta.file_type().is_file() {
-            return Err(std::io::Error::other(format!(
-                "{} no es un archivo normal (¿enlace simbólico?)",
-                file.display()
-            )));
+            return Err(refuse(&file, "no es un archivo normal"));
         }
-        if meta.permissions().mode() & 0o077 != 0 {
-            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600))?;
+        if meta.uid() != uid {
+            return Err(refuse(&file, "pertenece a otro usuario"));
+        }
+        if meta.nlink() != 1 {
+            return Err(refuse(&file, "tiene más de un enlace duro"));
+        }
+        if meta.mode() & 0o077 != 0 {
+            handle.set_permissions(std::fs::Permissions::from_mode(0o600))?;
         }
     }
     Ok(())
@@ -791,6 +834,15 @@ mod tests {
         let link = dir.join("link.db");
         std::os::unix::fs::symlink(&db, &link).unwrap();
         assert!(Store::open(&link).is_err());
+        let hard = dir.join("hard.db");
+        std::fs::hard_link(&db, &hard).unwrap();
+        assert!(Store::open(&hard).is_err());
+        // Our own directory loses group/other write instead of failing.
+        let shared = dir.join("shared");
+        std::fs::create_dir(&shared).unwrap();
+        std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o777)).unwrap();
+        Store::open(&shared.join(DB_FILE_NAME)).unwrap();
+        assert_eq!(mode(&shared), 0o755);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

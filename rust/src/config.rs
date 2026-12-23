@@ -38,12 +38,16 @@ fn env_bool(name: &str, default: bool) -> bool {
     }
 }
 
-pub fn is_root() -> bool {
+pub fn effective_uid() -> u32 {
     extern "C" {
         fn geteuid() -> u32;
     }
     // SAFETY: geteuid has no preconditions and cannot fail.
-    unsafe { geteuid() == 0 }
+    unsafe { geteuid() }
+}
+
+pub fn is_root() -> bool {
+    effective_uid() == 0
 }
 
 fn default_data_dir() -> PathBuf {
