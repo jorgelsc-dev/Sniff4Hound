@@ -33,7 +33,7 @@ Evidence:
 - Python: `hub.broadcast({"type": "data_clear_progress", ...})` en `clear_detections_api`
 Acceptance criteria:
 - con el hub WebSocket de la fase 3, `purge_capture_data` emite las fases deleting, compacting y done
-PR/commit: fase 3a (ver docs/qa/rust-migration-phase3a-2026-12-23.md)
+PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/430
 Status: ready for review
 Validation (when fixed): `retention::purge_capture_data_with` difunde `data_clear_progress` por el hub en `/api/data/clear/` con `scope=everything`; test `retention::tests::purge_and_history_clear` (deleting → done con rows_done = rows_total) — ok
 ```

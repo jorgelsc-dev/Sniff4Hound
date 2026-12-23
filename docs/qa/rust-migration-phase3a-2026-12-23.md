@@ -30,7 +30,7 @@ Evidence:
 - prueba en namespace: `paths` contenía `/?password=hunter2` y el stream SSE lo repetía dos veces
 Acceptance criteria:
 - `http_path` y `paths.path` pasan por `redact_sensitive_text`; ninguna tabla ni evento contiene el secreto
-PR/commit: este PR (fase 3a)
+PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/430
 Status: ready for review
 Validation (when fixed): test `packets::tests::register_writes_every_table` (`/login?token=[REDACTED]`) — ok; prueba en namespace: `leaked: (0,) (0,)`, 0 apariciones en el SSE
 ```
