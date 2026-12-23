@@ -19,6 +19,8 @@ pub struct Config {
     pub require_auth: bool,
     /// Fixed security code from the environment; `None` generates one per start.
     pub security_code: Option<String>,
+    /// `SNIFF4HOUND_DB_PATH`; see [`Config::database_path`].
+    pub db_path: Option<PathBuf>,
 }
 
 fn env(name: &str) -> Option<String> {
@@ -105,11 +107,22 @@ impl Config {
                 .or_else(default_web_dir),
             require_auth: env_bool("SNIFF4HOUND_REQUIRE_AUTH", true),
             security_code,
+            db_path: env("SNIFF4HOUND_DB_PATH").map(PathBuf::from),
         })
     }
 
     pub fn tls_dir(&self) -> PathBuf {
         self.data_dir.join("tls")
+    }
+
+    /// `SNIFF4HOUND_DB_PATH` (relative to the data dir), or
+    /// `<data>/Sniff4Hound.db`, the file the Python runtime used.
+    pub fn database_path(&self) -> PathBuf {
+        match &self.db_path {
+            Some(path) if path.is_absolute() => path.clone(),
+            Some(path) => self.data_dir.join(path),
+            None => self.data_dir.join(crate::store::DB_FILE_NAME),
+        }
     }
 
     pub fn security_code_path(&self) -> PathBuf {

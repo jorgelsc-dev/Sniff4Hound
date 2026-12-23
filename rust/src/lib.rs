@@ -1,13 +1,16 @@
 //! Sniff4Hound runtime in Rust, built only on `wsbuilder`.
 //!
-//! This is the migration target for the Python package in `sniff4hound/`.
-//! Ported pieces keep the Python HTTP contract so the Vue console works
-//! against either runtime; see `docs/rust-migration.md` for progress.
+//! It replaces the retired Python runtime and keeps its HTTP contract and
+//! SQLite schema, so the Vue console and an existing database keep working;
+//! see `docs/rust-migration.md` for progress.
 
 pub mod api;
 pub mod auth;
 pub mod config;
+pub mod error;
 pub mod fsutil;
+pub mod lists;
+pub mod store;
 pub mod tls_store;
 pub mod web;
 
@@ -48,8 +51,10 @@ pub fn build_app(config: &Config, code: String) -> Result<App, String> {
         },
         None => None,
     };
+    let store = store::Store::open(&config.database_path())?;
     let state = Arc::new(State {
         auth: Auth::new(code, config.require_auth),
+        store,
         ca_pem,
         web,
         mode: "sniffer".into(),

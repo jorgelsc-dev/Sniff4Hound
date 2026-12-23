@@ -37,7 +37,8 @@ sniff4hound.service (root, capacidades de red)      sniff4hound-desktop (operado
 | Fase | Alcance | Estado |
 | --- | --- | --- |
 | 1 | Crate, HTTPS con CA persistente, código de seguridad con backoff, consola estática, `/api/auth/session`, `/publicca`, `/api/hello`, `/api/echo`, `/api/endpoints/`; paquetes `.deb`, shell Electron, repo APT e `install.sh` | hecho |
-| 2 | Persistencia (`store.py` → ORM de wsbuilder): esquema, retención, limpieza y exportación | pendiente |
+| 2a | Persistencia en el ORM de wsbuilder (`store.rs`): esquema completo de Python sobre el mismo `Sniff4Hound.db`, `runtime_config`, contrato de errores (`error.rs`), blacklist/whitelist (`lists.rs`), ubicación declarada, ámbitos de detección, configuración del historial y `/api/data/storage` | hecho |
+| 2b | Retención, limpieza (`/api/data/clear/`, `/compact/`), límites, pipeline, exclusiones y exportación | pendiente |
 | 3 | Captura `AF_PACKET` (`sniffer.py`, `packet_pipeline.py`, decoders) y WebSocket/tiempo real | pendiente |
 | 4 | Monitores, anomalías, rulesets, historial DNS/ARP | pendiente |
 | 5 | Honeypot y listeners, stream móvil, mDNS, IA (`wsbuilder::llm`) | pendiente |
@@ -60,7 +61,8 @@ packaging/deb/build.sh          # dist/apt/*.deb
 
 Variables: `SNIFF4HOUND_HOST`, `SNIFF4HOUND_PORT` (45678),
 `SNIFF4HOUND_DATA_DIR`, `SNIFF4HOUND_WEB_DIR`, `SNIFF4HOUND_REQUIRE_AUTH`,
-`SNIFF4HOUND_SECURITY_CODE`.
+`SNIFF4HOUND_SECURITY_CODE`, `SNIFF4HOUND_DB_PATH` (por defecto
+`<data>/Sniff4Hound.db`; una ruta relativa cuelga del directorio de datos).
 
 ## Decisiones
 
@@ -75,3 +77,18 @@ Variables: `SNIFF4HOUND_HOST`, `SNIFF4HOUND_PORT` (45678),
   vigila el archivo y recarga.
 - **La CA local dura 10 años** y se guarda (`ca.key` 0600). wsbuilder rota la
   hoja en memoria cada día.
+- **Mismo archivo y esquema SQLite que Python** (`Sniff4Hound.db`): una
+  instalación que pasa de 0.x a 1.0.0~next conserva sus datos. La base nueva
+  se crea 0600, con `auto_vacuum=INCREMENTAL` antes de activar WAL, porque
+  WAL escribe la cabecera y fija el modo.
+- **Errores con la forma de Python**: `{"status":"error","code","message"}`,
+  con `invalid_request`/`invalid_json` (400), `not_found` (404),
+  `internal_error` (500), `auth_required` (401 + `WWW-Authenticate`) y
+  `auth_rate_limited` (429 + `retry_after`).
+- **Diferencia deliberada con Python**: durante el bloqueo por intentos
+  fallidos se rechaza también el código correcto. En Python seguía valiendo,
+  así que adivinar durante el bloqueo no costaba nada.
+- **Las regex de listas se validan con `wsbuilder::regex`** (tiempo lineal,
+  sin lookaround ni retroreferencias). El patrón exacto de dominio/ruta que se
+  guarda en `monitors` mantiene el lookaround de Python, para el motor de la
+  fase 4.
