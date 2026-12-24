@@ -59,7 +59,7 @@ Acceptance criteria:
 - con el usuario en `/etc/group` pero no en los grupos de su sesión, la app abre la consola sin diálogo (socket local con SO_PEERCRED)
 - un usuario fuera del grupo recibe `forbidden` y la app le dice cómo añadirse
 - el código sigue siendo obligatorio para cualquier navegador o equipo que no sea la app
-PR/commit: este PR (fix/desktop-auth-and-cli)
+PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/438
 Status: ready for review
 Validation (when fixed): Electron real sin archivo de código → panel sin diálogo; `cargo test`, `npm test` (shell y web) verdes
 ```
@@ -74,7 +74,7 @@ Acceptance criteria:
 - `sniff4hound pair` emite un código de un solo uso (10 min) que `/api/auth/session` cambia por un token de sesión; fuera de esa ruta el código no vale
 - la salida da las URL (`?code=`) y explica cómo exponer el runtime si solo escucha en loopback
 - `sniff4hound` sin argumentos muestra un menú con esta opción
-PR/commit: este PR (fix/desktop-auth-and-cli)
+PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/438
 Status: ready for review
 Validation (when fixed): `local_socket_pairs_a_browser_without_the_code`; curl 401 → session_token → 200 → segundo canje rechazado; Chrome headless con `?code=`
 ```
@@ -89,7 +89,7 @@ Evidence:
 Acceptance criteria:
 - install.sh detecta el script (contiene `from sniff4hound`) y avisa cómo quitarlo, sin borrar archivos del usuario
 - docs/install.md lo documenta
-PR/commit: este PR (fix/desktop-auth-and-cli)
+PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/438
 Status: ready for review
 Validation (when fixed): `sh -n packaging/apt/install.sh`; falta probar install.sh real (requiere sudo)
 ```
