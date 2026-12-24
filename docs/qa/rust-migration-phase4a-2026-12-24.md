@@ -82,7 +82,7 @@ Evidence:
 - Python `HistoryRecorder._add_arp`: `self._ip_mac[obs.ip] = obs.mac` sin límite; `ARP_STATE_LIMIT` solo acotaba la carga inicial
 Acceptance criteria:
 - al pasar `ARP_STATE_LIMIT` (100000) la memoria se reinicia y lo cuenta `arp_state_resets`; test `arp_memory_is_bounded_and_reloads_the_newest`
-PR/commit: N/A — PR de la fase 4a (se enlaza al abrirlo)
+PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/437
 Status: ready for review
 Validation (when fixed): `cargo test` — verde
 ```
@@ -95,7 +95,7 @@ Evidence:
 - Python `HistoryStoreMixin.arp_known_pairs`
 Acceptance criteria:
 - se cargan las `limit` más recientes, aplicadas de la más vieja a la más nueva; mismo test
-PR/commit: N/A — PR de la fase 4a (se enlaza al abrirlo)
+PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/437
 Status: ready for review
 Validation (when fixed): `cargo test` — verde
 ```

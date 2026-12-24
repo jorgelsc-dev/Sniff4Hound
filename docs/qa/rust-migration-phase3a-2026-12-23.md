@@ -126,7 +126,7 @@ Evidence:
 - Python `Sniffer._store_packet`: `self._history.observe(packet)`; rust/src/sniffer.rs `process` no tiene ese paso
 Acceptance criteria:
 - consultas DNS y ARP vistas aparecen agregadas en las tres tablas, respetando `/api/history/config`
-PR/commit: N/A — PR de la fase 4a (se enlaza al abrirlo)
+PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/437
 Status: ready for review
 Validation (when fixed): `cargo test` — verde (recorder, listados y sniffer); captura real en `lo` y veth con `persist_mode=alerts`: 3 filas DNS, 3 vinculaciones y 5 eventos ARP (docs/qa/rust-migration-phase4a-2026-12-24.md)
 ```
