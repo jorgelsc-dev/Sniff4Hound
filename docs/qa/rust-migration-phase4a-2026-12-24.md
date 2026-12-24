@@ -34,14 +34,15 @@ El historial guarda lo que la red dijo aunque no haya alerta. El sniffer pasa ca
 
 ## Validación ejecutada
 
-- `cargo fmt --check` y `cargo clippy --all-targets -- -D warnings` no dan avisos. `cargo test` pasa 101 tests unitarios y 18 de integración.
+- `cargo fmt --check` y `cargo clippy --all-targets -- -D warnings` no dan avisos. `cargo test` pasa 102 tests unitarios y 18 de integración.
   - Las observaciones DNS cubren pregunta, respuesta completa (sin repetir la pregunta), NXDOMAIN y el sentido cliente/resolver. Las ARP cubren normalización, respuesta gratuita y probe.
   - Del recorder se prueba:
     - la agregación y la fusión con lo guardado;
     - `parent` con límite de punto (`ample.com` no casa con `example.com`);
     - los cuatro eventos en orden, sin eventos nuevos tras un reinicio;
     - la configuración desactivada;
-    - el tope de claves pendientes y el tope de memoria ARP;
+    - el tope de claves pendientes y el tope de memoria ARP, también con una sola MAC que reclama muchas IPs;
+    - que tras reiniciar la memoria siga saliendo `ip_mac_changed` para una IP guardada y que un dispositivo guardado no vuelva a ser nuevo;
     - la recarga de las vinculaciones más recientes.
   - Las pruebas de fabricante cubren el prefijo más largo, `LIKE` con `%` y `_`, y la búsqueda por fabricante en vinculaciones, dispositivos y eventos.
   - La Public Suffix List y Punycode se compararon con `domain_names.py` de Python, nombre a nombre:
@@ -75,16 +76,18 @@ El historial guarda lo que la red dijo aunque no haya alerta. El sniffer pasa ca
 La tarjeta «[medium] El historial DNS/ARP no se registra desde la captura» de la fase 3a queda en `ready for review` con este PR. La de «[low] En lo cada trama se ve dos veces» sigue abierta: también duplica los contadores del historial en loopback (3 consultas dieron `query_count` 6).
 
 ```text
-Title: [low] La memoria ARP del recorder crecía sin límite
+Title: [medium] La memoria ARP del recorder crecía sin límite
 Owner: @jorgelsc-dev
-Severity: low — Python guardaba en `_ip_mac`/`_mac_ips` cada IP y MAC vistas, sin tope; un flood de ARP con remitentes falsos (hasta 5000 claves nuevas por vaciado) la hacía crecer sin fin
+Severity: medium — Python guardaba en `_ip_mac`/`_mac_ips` cada IP y MAC vistas, sin tope; un flood de ARP con remitentes falsos (hasta 5000 claves nuevas por vaciado) la hacía crecer sin fin. La revisión de seguridad del PR señaló además dos fallos de la primera corrección: el tope contaba IPs y MACs en vez de pares (una MAC con muchas IPs lo esquivaba), y vaciar la memoria abría una ventana para suplantar una IP conocida sin `ip_mac_changed`
 Evidence:
 - Python `HistoryRecorder._add_arp`: `self._ip_mac[obs.ip] = obs.mac` sin límite; `ARP_STATE_LIMIT` solo acotaba la carga inicial
+- revisión de seguridad automática del commit de la fase 4a (resource-bound-bypass y fail-open-state-reset en rust/src/history.rs)
 Acceptance criteria:
-- al pasar `ARP_STATE_LIMIT` (100000) la memoria se reinicia y lo cuenta `arp_state_resets`; test `arp_memory_is_bounded_and_reloads_the_newest`
+- el tope (`ARP_STATE_LIMIT`, 100000) cuenta pares (ip, mac); al pasarlo, la memoria se rehace con lo aún no escrito y queda «parcial»: desde entonces, una IP o MAC ausente se busca en `arp_bindings` antes de dar nada por nuevo, así que un reinicio no oculta el cambio de una vinculación guardada; `arp_state_resets` lo cuenta y se avisa en el log
+- tests `arp_memory_is_bounded_and_reloads_the_newest` y `a_reset_still_sees_the_bindings_on_record`
 PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/437
 Status: ready for review
-Validation (when fixed): `cargo test` — verde
+Validation (when fixed): `cargo test` — verde (102 + 18); captura real: los 5 eventos ARP siguen saliendo igual
 ```
 
 ```text
@@ -94,7 +97,7 @@ Severity: low — `arp_known_pairs` hacía `ORDER BY last_seen ASC LIMIT 100000`
 Evidence:
 - Python `HistoryStoreMixin.arp_known_pairs`
 Acceptance criteria:
-- se cargan las `limit` más recientes, aplicadas de la más vieja a la más nueva; mismo test
+- se cargan las `limit` más recientes, aplicadas de la más vieja a la más nueva, y si la carga llena el límite la memoria queda «parcial» y consulta la base; test `arp_memory_is_bounded_and_reloads_the_newest`
 PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/437
 Status: ready for review
 Validation (when fixed): `cargo test` — verde
@@ -109,5 +112,18 @@ Evidence:
 Acceptance criteria:
 - normalizar NFKC sin dependencias, o documentar que los nombres de la red ya llegan en forma A
 PR/commit: N/A — sin cambio en esta fase
+Status: new
+```
+
+```text
+Title: [low] Pasar una IP a la whitelist no purga su historial DNS/ARP
+Owner: @jorgelsc-dev
+Severity: low — `POST /api/whitelist/ip` borra paquetes, flujos, tags, payloads, dominios y rutas de la IP, pero sus filas de `dns_history`, `arp_bindings` y `arp_events` quedan (igual que en Python), y lo que el recorder tenga pendiente se escribe después de la purga
+Evidence:
+- rust/src/lists.rs `purge_ip_data`; Python `SniffStore.purge_ip_data` (store.py en 5b40f96) tampoco tocaba el historial
+- revisión de seguridad automática del commit de la fase 4a (incomplete-data-purge en rust/src/sniffer.rs)
+Acceptance criteria:
+- decidir si «dejar de seguir este host» incluye su historial; si sí, purgar las filas donde aparece (ip/previous_ip, answer/last_client/last_resolver/clients_json/resolvers_json), descartar sus pendientes en el recorder y probarlo
+PR/commit: N/A — cambia el contrato de Python; queda para decidir
 Status: new
 ```

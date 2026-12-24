@@ -323,11 +323,8 @@ struct Pending {
     dns: Ordered<(String, String, String), DnsRow>,
     arp: Ordered<(String, String), ArpRow>,
     events: Vec<ArpEvent>,
-    // What each address last claimed, to notice changes.
     arp_ready: bool,
-    ip_mac: HashMap<String, String>,
-    mac_ips: HashMap<String, HashSet<String>>,
-    mac_last_ip: HashMap<String, String>,
+    mem: ArpMemory,
     mismatch_at: HashMap<(String, String), Instant>,
     counters: Counters,
 }
@@ -344,6 +341,57 @@ pub struct Counters {
 }
 
 type Batch = (Vec<DnsRow>, Vec<ArpRow>, Vec<ArpEvent>);
+
+/// What each address last claimed, to notice changes.
+#[derive(Default)]
+struct ArpMemory {
+    ip_mac: HashMap<String, String>,
+    mac_ips: HashMap<String, HashSet<String>>,
+    mac_last_ip: HashMap<String, String>,
+    /// Distinct (ip, mac) pairs held: the bound applies to these.
+    pairs: usize,
+    /// The memory does not hold every binding on record (it was reset, or
+    /// the store had more than the load limit), so an address missing from
+    /// it is looked up in the store before anything is called new.
+    partial: bool,
+}
+
+impl ArpMemory {
+    fn remember_pair(&mut self, ip: &str, mac: &str) {
+        if self
+            .mac_ips
+            .entry(mac.to_string())
+            .or_default()
+            .insert(ip.to_string())
+        {
+            self.pairs += 1;
+        }
+    }
+
+    /// The claim just seen: it is now the latest for both addresses.
+    fn learn(&mut self, ip: &str, mac: &str) {
+        self.ip_mac.insert(ip.to_string(), mac.to_string());
+        self.remember_pair(ip, mac);
+        self.mac_last_ip.insert(mac.to_string(), ip.to_string());
+    }
+
+    fn reset(&mut self) {
+        self.ip_mac.clear();
+        self.mac_ips.clear();
+        self.mac_last_ip.clear();
+        self.pairs = 0;
+        self.partial = true;
+    }
+}
+
+fn first_text(store: &Store, sql: &str, params: &[Value]) -> Option<String> {
+    store
+        .db()
+        .scalar(sql, params)
+        .ok()
+        .flatten()
+        .and_then(|v| v.as_str().map(str::to_string))
+}
 
 /// Aggregates history between flushes and writes it from its own thread.
 pub struct HistoryRecorder {
@@ -516,13 +564,26 @@ impl HistoryRecorder {
     fn add_arp(&self, p: &mut Pending, obs: &ArpObservation, observed_at: &str) {
         self.load_arp_state(p);
         // A flood of forged senders must not grow this memory without end
-        // (Python had no bound): past the limit it starts over, at the cost
-        // of reporting the devices seen after that as new once more.
-        if p.ip_mac.len() >= self.arp_state_limit || p.mac_ips.len() >= self.arp_state_limit {
-            p.ip_mac.clear();
-            p.mac_ips.clear();
-            p.mac_last_ip.clear();
+        // (Python had no bound). Past the limit it starts over from what is
+        // still unwritten, and from then on falls back to the store, so the
+        // reset hides no change of a binding already on record.
+        if p.mem.pairs >= self.arp_state_limit {
+            p.mem.reset();
+            // The newest unwritten claims, at most half the limit, so the
+            // rebuilt memory is not at the limit again straight away.
+            let keep = p.arp.rows.len().min(self.arp_state_limit / 2);
+            let unwritten: Vec<(String, String)> = p.arp.rows[p.arp.rows.len() - keep..]
+                .iter()
+                .map(|r| (r.ip.clone(), r.mac.clone()))
+                .collect();
+            for (ip, mac) in unwritten {
+                p.mem.learn(&ip, &mac);
+            }
             p.counters.arp_state_resets += 1;
+            eprintln!(
+                "[sniff4hound] memoria ARP del historial al límite ({} pares): se reinicia y consulta la base",
+                self.arp_state_limit
+            );
         }
         let key = (obs.ip.clone(), obs.mac.clone());
         if p.arp.get_mut(&key).is_none() {
@@ -576,9 +637,12 @@ impl HistoryRecorder {
             detail,
             occurred_at: observed_at.to_string(),
         };
+        if p.mem.partial {
+            self.recall(&mut p.mem, obs);
+        }
         let mut new_events = Vec::new();
-        let previous_mac = p.ip_mac.get(&obs.ip).cloned().unwrap_or_default();
-        match p.mac_ips.get(&obs.mac) {
+        let previous_mac = p.mem.ip_mac.get(&obs.ip).cloned().unwrap_or_default();
+        match p.mem.mac_ips.get(&obs.mac) {
             None => new_events.push(event(
                 "new_device",
                 "",
@@ -586,7 +650,7 @@ impl HistoryRecorder {
                 format!("first seen claiming {}", obs.ip),
             )),
             Some(ips) if !ips.contains(&obs.ip) => {
-                let previous_ip = p.mac_last_ip.get(&obs.mac).cloned().unwrap_or_default();
+                let previous_ip = p.mem.mac_last_ip.get(&obs.mac).cloned().unwrap_or_default();
                 new_events.push(event(
                     "mac_new_ip",
                     &previous_ip,
@@ -626,12 +690,49 @@ impl HistoryRecorder {
                 p.events.push(e);
             }
         }
-        p.ip_mac.insert(obs.ip.clone(), obs.mac.clone());
-        p.mac_ips
-            .entry(obs.mac.clone())
-            .or_default()
-            .insert(obs.ip.clone());
-        p.mac_last_ip.insert(obs.mac.clone(), obs.ip.clone());
+        p.mem.learn(&obs.ip, &obs.mac);
+    }
+
+    /// Brings what the store knows about this claim's addresses into a
+    /// partial memory: the IP's latest MAC, the MAC's latest IP and whether
+    /// the pair itself is on record. Store errors count as "not on record".
+    fn recall(&self, mem: &mut ArpMemory, obs: &ArpObservation) {
+        if !mem.ip_mac.contains_key(&obs.ip) {
+            if let Some(mac) = first_text(
+                &self.store,
+                "SELECT mac FROM arp_bindings WHERE ip = ? ORDER BY last_seen DESC, id DESC LIMIT 1",
+                &params![&obs.ip],
+            ) {
+                mem.ip_mac.insert(obs.ip.clone(), mac.clone());
+                mem.remember_pair(&obs.ip, &mac);
+                mem.mac_last_ip.entry(mac).or_insert_with(|| obs.ip.clone());
+            }
+        }
+        if !mem.mac_ips.contains_key(&obs.mac) {
+            if let Some(ip) = first_text(
+                &self.store,
+                "SELECT ip FROM arp_bindings WHERE mac = ? ORDER BY last_seen DESC, id DESC LIMIT 1",
+                &params![&obs.mac],
+            ) {
+                mem.remember_pair(&ip, &obs.mac);
+                mem.mac_last_ip.entry(obs.mac.clone()).or_insert(ip);
+            }
+        }
+        let known_pair = mem
+            .mac_ips
+            .get(&obs.mac)
+            .is_some_and(|ips| ips.contains(&obs.ip));
+        if !known_pair
+            && mem.mac_ips.contains_key(&obs.mac)
+            && first_text(
+                &self.store,
+                "SELECT ip FROM arp_bindings WHERE ip = ? AND mac = ? LIMIT 1",
+                &params![&obs.ip, &obs.mac],
+            )
+            .is_some()
+        {
+            mem.remember_pair(&obs.ip, &obs.mac);
+        }
     }
 
     /// Learns the bindings recorded before this process started, once, so a
@@ -641,13 +742,15 @@ impl HistoryRecorder {
             return;
         }
         p.arp_ready = true;
-        let Ok(pairs) = arp_known_pairs(&self.store, ARP_STATE_LIMIT) else {
+        let limit = (self.arp_state_limit as i64).min(ARP_STATE_LIMIT);
+        let Ok(pairs) = arp_known_pairs(&self.store, limit) else {
+            p.mem.partial = true;
             return;
         };
+        // A full load may have left older bindings out.
+        p.mem.partial = pairs.len() as i64 >= limit;
         for (ip, mac) in pairs {
-            p.ip_mac.insert(ip.clone(), mac.clone());
-            p.mac_ips.entry(mac.clone()).or_default().insert(ip.clone());
-            p.mac_last_ip.insert(mac, ip);
+            p.mem.learn(&ip, &mac);
         }
     }
 
@@ -1572,8 +1675,8 @@ mod tests {
                 "2025-12-01T00:00:00Z",
             ));
         }
-        assert_eq!(rec.counters().arp_state_resets, 1);
-        assert!(lock(&rec.pending).ip_mac.len() <= 2);
+        assert!(rec.counters().arp_state_resets >= 1);
+        assert!(lock(&rec.pending).mem.pairs <= rec.arp_state_limit + 3);
         rec.flush();
 
         // 10.0.0.9 moved from an old MAC to a new one: the reload must end
@@ -1597,6 +1700,79 @@ mod tests {
             pairs.last().map(|p| p.1.as_str()),
             Some("aa:aa:aa:00:00:02")
         );
+    }
+
+    #[test]
+    fn a_reset_still_sees_the_bindings_on_record() {
+        let store = Store::memory();
+        let mut rec =
+            HistoryRecorder::with_options(store.clone(), 100, Duration::from_secs(60), false);
+        rec.arp_state_limit = 2;
+        let rec = Arc::new(rec);
+        let mac = |n: u8| [0x00, 0x00, 0x0c, 0, 0, n];
+        let at = |second: u8| format!("2026-12-24T10:00:{second:02}Z");
+        let claim = |m: u8, ip: u8, second: u8| {
+            parse(
+                &arp_frame(1, mac(m), [10, 0, 0, ip], [10, 0, 0, 254]),
+                &at(second),
+            )
+        };
+        rec.observe(&claim(1, 1, 0));
+        rec.observe(&claim(2, 2, 1));
+        assert_eq!(rec.flush().get("events").and_then(Json::as_i64), Some(2));
+
+        // The limit is reached: the memory starts over, but the store still
+        // knows 10.0.0.1 belongs to MAC 1, so a forged claim is a change.
+        rec.observe(&claim(3, 3, 2));
+        rec.observe(&claim(9, 1, 3));
+        // A device on record is not new after a reset.
+        rec.observe(&claim(2, 2, 4));
+        assert!(rec.counters().arp_state_resets >= 1);
+        rec.flush();
+        let f = HistoryFilter {
+            limit: 50,
+            ..Default::default()
+        };
+        let mut kinds: Vec<String> = list_arp_events(&store, &f)
+            .unwrap()
+            .iter()
+            .map(|e| {
+                e.get("kind")
+                    .and_then(Json::as_str)
+                    .unwrap_or("")
+                    .to_string()
+            })
+            .collect();
+        kinds.sort();
+        assert_eq!(
+            kinds,
+            [
+                "ip_mac_changed",
+                "new_device",
+                "new_device",
+                "new_device",
+                "new_device"
+            ]
+        );
+        let changed = list_arp_events(
+            &store,
+            &HistoryFilter {
+                kind: "ip_mac_changed".into(),
+                limit: 5,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            changed[0].get("previous_mac").and_then(Json::as_str),
+            Some("00:00:0c:00:00:01")
+        );
+
+        // One MAC claiming many addresses is bounded too.
+        for ip in 10..20u8 {
+            rec.observe(&claim(7, ip, 5));
+        }
+        assert!(lock(&rec.pending).mem.pairs <= 2);
     }
 
     #[test]
