@@ -571,7 +571,7 @@ fn realtime_stream_needs_a_ticket() {
         .and_then(Json::as_str)
         .unwrap()
         .to_string();
-    let (status, _, _) = open_stream(&app, &format!("?ws_ticket={ticket}&feed=protocols"));
+    let (status, _, _) = open_stream(&app, &format!("?ws_ticket={ticket}&feed=nope"));
     assert_eq!(status, 404);
     // The ticket was spent by the refused feed request.
     let (_, _, mut chunks) = open_stream(&app, &format!("?ws_ticket={ticket}"));
@@ -721,6 +721,285 @@ fn foreign_origins_are_refused() {
     assert!(headers.get("access-control-allow-origin").is_none());
     assert!(event(chunks.next().unwrap()).get("session").is_some());
     drop(chunks);
+    services.shutdown();
+    std::fs::remove_dir_all(data).unwrap();
+}
+
+/// Ethernet + IPv4 + UDP/TCP around `payload` (checksums are not checked).
+fn ipv4_frame(proto: u8, src_port: u16, dst_port: u16, payload: &[u8]) -> Vec<u8> {
+    let mut l4 = Vec::new();
+    l4.extend(src_port.to_be_bytes());
+    l4.extend(dst_port.to_be_bytes());
+    if proto == 17 {
+        l4.extend(((8 + payload.len()) as u16).to_be_bytes());
+        l4.extend([0, 0]);
+    } else {
+        l4.extend([0, 0, 0, 1, 0, 0, 0, 0, 0x50, 0x18, 0xff, 0xff, 0, 0, 0, 0]);
+    }
+    l4.extend(payload);
+    let mut frame = vec![
+        0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 8, 0,
+    ];
+    frame.extend([0x45, 0]);
+    frame.extend(((20 + l4.len()) as u16).to_be_bytes());
+    frame.extend([0, 0, 0, 0, 64, proto, 0, 0, 10, 0, 0, 2, 93, 184, 216, 34]);
+    frame.extend(l4);
+    frame
+}
+
+fn seed_capture(data: &std::path::Path) {
+    use sniff4hound::decode::{Decoder, LinkType};
+    use sniff4hound::packets;
+    let config = Config {
+        host: "127.0.0.1".parse().unwrap(),
+        port: 0,
+        data_dir: data.to_path_buf(),
+        web_dir: None,
+        require_auth: true,
+        security_code: Some(CODE.into()),
+        db_path: None,
+    };
+    let store = open_store(&config).unwrap();
+    let decoder = Decoder::new(["10.0.0.2".to_string()].into_iter().collect());
+    let mut dhcp = vec![0u8; 236];
+    dhcp.extend([0x63, 0x82, 0x53, 0x63, 53, 1, 1, 12, 2, b'p', b'c', 0xff]);
+    let frames = [
+        ipv4_frame(17, 68, 67, &dhcp),
+        ipv4_frame(
+            6,
+            51000,
+            80,
+            b"GET /login HTTP/1.1\r\nHost: a.example\r\n\r\n",
+        ),
+    ];
+    for frame in frames {
+        let packet = decoder
+            .parse(
+                &frame,
+                LinkType::Ethernet,
+                "eth0",
+                &sniff4hound::store::utc_now(),
+            )
+            .unwrap();
+        packets::register_packet(&store, 1, &packet, &packets::base_tags(&packet)).unwrap();
+        packets::record_intel(&store, &packet).unwrap();
+    }
+}
+
+fn header<'a>(headers: &'a wsbuilder::Headers, name: &str) -> &'a str {
+    headers.get(name).unwrap_or("")
+}
+
+#[test]
+fn listings_follow_the_python_contract() {
+    let (app, services, data) = runtime_app("listings");
+    seed_capture(&data);
+    let (status, body, headers) = get(&app, "/ports/?limit=1", Some(CODE));
+    assert_eq!(status, 200, "{body}");
+    let rows = json(&body);
+    assert_eq!(rows.as_array().map(Vec::len), Some(1));
+    assert_eq!(header(&headers, "x-total-available"), "2");
+    assert_eq!(header(&headers, "x-truncated"), "true");
+    let first = rows.at(0).unwrap();
+    assert_eq!(first.get("proto").and_then(Json::as_str), Some("http"));
+    assert_eq!(
+        first.get("ip").and_then(Json::as_str),
+        Some("93.184.216.34")
+    );
+    assert!(first.get("raw_packet").is_none());
+
+    let (status, body, _) = get(&app, "/ports/?limit=0", Some(CODE));
+    assert_eq!(status, 400, "{body}");
+    let (status, _, _) = get(&app, "/ports/?since=forever", Some(CODE));
+    assert_eq!(status, 400);
+    let (status, _, _) = get(&app, "/ports/", None);
+    assert_eq!(status, 401);
+
+    let (_, body, _) = get(&app, "/api/protocols/snapshot/?proto=dhcp", Some(CODE));
+    let snap = json(&body);
+    assert_eq!(snap.get("protocol").and_then(Json::as_str), Some("dhcp"));
+    let totals = snap.get("totals").unwrap();
+    assert_eq!(totals.get("frames").and_then(Json::as_i64), Some(1));
+    let packet = snap.get("packets").and_then(|p| p.at(0)).unwrap();
+    assert_eq!(
+        packet.get("dhcp_hostname").and_then(Json::as_str),
+        Some("pc")
+    );
+    let facets = snap.get("facets").and_then(Json::as_array).unwrap();
+    assert!(!facets.is_empty());
+    let catalog = snap.get("catalog").and_then(Json::as_array).unwrap();
+    assert!(catalog.iter().any(|c| {
+        c.get("protocol").and_then(Json::as_str) == Some("dhcp")
+            && c.get("count").and_then(Json::as_i64) == Some(1)
+    }));
+
+    let (status, body, headers) = get(&app, "/api/intel/ips/?scope=public", Some(CODE));
+    assert_eq!(status, 200, "{body}");
+    let ips = json(&body);
+    assert_eq!(ips.as_array().map(Vec::len), Some(1));
+    let counts = json(header(&headers, "x-scope-counts"));
+    assert_eq!(
+        counts
+            .get("private")
+            .and_then(|c| c.get("addresses"))
+            .and_then(Json::as_i64),
+        Some(1)
+    );
+    let (_, body, _) = get(&app, "/api/paths/", Some(CODE));
+    assert!(body.contains("/login"), "{body}");
+    let (_, body, _) = get(&app, "/api/domains/?search=example", Some(CODE));
+    assert!(body.contains("a.example"), "{body}");
+    for path in [
+        "/banners/",
+        "/tags/",
+        "/tags/udp/",
+        "/targets/",
+        "/ports/tcp/",
+    ] {
+        let (status, body, _) = get(&app, path, Some(CODE));
+        assert_eq!(status, 200, "{path}: {body}");
+        assert!(json(&body).as_array().is_some(), "{path}");
+    }
+    services.shutdown();
+    std::fs::remove_dir_all(data).unwrap();
+}
+
+fn ticket(app: &App) -> String {
+    let (_, ticket) = send(app, "POST", "/api/ws/ticket", "");
+    ticket
+        .get("ticket")
+        .and_then(Json::as_str)
+        .unwrap()
+        .to_string()
+}
+
+#[test]
+fn feeds_push_their_listing() {
+    let (app, services, data) = runtime_app("feeds");
+    seed_capture(&data);
+    let (status, _, mut chunks) = open_stream(
+        &app,
+        &format!(
+            "?ws_ticket={}&feed=ports&refresh=1&limit=5&proto=all",
+            ticket(&app)
+        ),
+    );
+    assert_eq!(status, 200);
+    assert_eq!(
+        event(chunks.next().unwrap())
+            .get("type")
+            .and_then(Json::as_str),
+        Some("session")
+    );
+    let subscribed = event(chunks.next().unwrap());
+    assert_eq!(
+        subscribed.get("type").and_then(Json::as_str),
+        Some("feed_subscribed")
+    );
+    assert_eq!(
+        subscribed.get("refresh_ms").and_then(Json::as_i64),
+        Some(1000)
+    );
+    assert_eq!(
+        subscribed
+            .get("params")
+            .and_then(|p| p.get("proto"))
+            .and_then(Json::as_str),
+        Some("")
+    );
+    let pushed = event(chunks.next().unwrap());
+    assert_eq!(pushed.get("type").and_then(Json::as_str), Some("feed_data"));
+    assert_eq!(pushed.get("feed").and_then(Json::as_str), Some("ports"));
+    assert_eq!(pushed.get("protocol").and_then(Json::as_str), Some("all"));
+    assert_eq!(
+        pushed.get("data").and_then(Json::as_array).map(Vec::len),
+        Some(2)
+    );
+    // Packets broadcast to the console do not reach a feed stream.
+    services
+        .hub()
+        .broadcast(&wsbuilder::obj! { "type" => "packet" });
+    let again = event(chunks.next().unwrap());
+    assert_eq!(again.get("type").and_then(Json::as_str), Some("feed_data"));
+
+    let (_, _, mut ipcat) =
+        open_stream(&app, &format!("?ws_ticket={}&feed=ipcatalog", ticket(&app)));
+    ipcat.next();
+    ipcat.next();
+    let frame = event(ipcat.next().unwrap());
+    let data_obj = frame.get("data").unwrap();
+    assert!(data_obj.get("rows").and_then(Json::as_array).is_some());
+    assert!(data_obj
+        .get("scope_counts")
+        .and_then(|c| c.get("public"))
+        .is_some());
+
+    for (query, expected) in [
+        ("feed=dashboard", 501),
+        ("feed=nope", 404),
+        ("feed=ports&since=1y", 400),
+    ] {
+        let (status, _, _) = open_stream(&app, &format!("?ws_ticket={}&{query}", ticket(&app)));
+        assert_eq!(status, expected, "{query}");
+    }
+
+    // The main channel's legacy protocol subscription.
+    let (_, _, mut main) = open_stream(&app, &format!("?ws_ticket={}", ticket(&app)));
+    let id = event(main.next().unwrap())
+        .get("session")
+        .and_then(Json::as_str)
+        .unwrap()
+        .to_string();
+    main.next(); // welcome
+    let path = format!("/api/realtime/command?session={id}");
+    send(
+        &app,
+        "POST",
+        &path,
+        r#"{"action":"subscribe_protocol_snapshot","proto":"DHCP","interval":0}"#,
+    );
+    let ack = event(main.next().unwrap());
+    assert_eq!(
+        ack.get("type").and_then(Json::as_str),
+        Some("protocol_snapshot_subscribed")
+    );
+    assert_eq!(ack.get("protocol").and_then(Json::as_str), Some("dhcp"));
+    assert_eq!(ack.get("interval").and_then(Json::as_f64), Some(1.0));
+    let snap = event(main.next().unwrap());
+    assert_eq!(
+        snap.get("type").and_then(Json::as_str),
+        Some("protocol_snapshot")
+    );
+    assert_eq!(
+        snap.get("snapshot")
+            .and_then(|s| s.get("totals"))
+            .and_then(|t| t.get("frames"))
+            .and_then(Json::as_i64),
+        Some(1)
+    );
+    send(
+        &app,
+        "POST",
+        &path,
+        r#"{"action":"unsubscribe_protocol_snapshot"}"#,
+    );
+    let mut kinds = Vec::new();
+    for _ in 0..3 {
+        let kind = event(main.next().unwrap())
+            .get("type")
+            .and_then(Json::as_str)
+            .unwrap_or("")
+            .to_string();
+        let done = kind == "protocol_snapshot_unsubscribed";
+        kinds.push(kind);
+        if done {
+            break;
+        }
+    }
+    assert!(
+        kinds.contains(&"protocol_snapshot_unsubscribed".to_string()),
+        "{kinds:?}"
+    );
     services.shutdown();
     std::fs::remove_dir_all(data).unwrap();
 }

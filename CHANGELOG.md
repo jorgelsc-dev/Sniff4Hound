@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Fase 3b de la migración a Rust: decoders de aplicación y feeds.
+  - Cada paquete se decodifica como en Python: TLS, SSH, HTTP, NTP, SMB, LDAP, Kerberos, QUIC, LLDP, CDP y el resto de `app_decoders.py`, más DHCP, NBNS, SNMP, Syslog, TFTP, RADIUS, Modbus, DNP3 y MQTT. Sus campos se guardan en `details_json`; la contraseña MQTT nunca se lee.
+  - Vuelven los listados `/ports/`, `/banners/`, `/tags/`, `/targets/`, `/api/domains/`, `/api/paths/`, `/api/intel/ips/` y `/api/protocols/snapshot/`, con facetas por protocolo.
+  - El stream en tiempo real sirve los feeds `?feed=` (protocols, ports, ips, banners, tags, targets, domains, paths, ipcatalog) y `subscribe_protocol_snapshot`. Un solo hilo reparte las entregas, y un stream de feed ya no recibe cada paquete difundido.
+  - El resumen TFTP muestra el fichero aunque falte el modo.
 - El repositorio APT ya no depende de `sniff4hound.jorgelsc.dev`. `install.sh` se descarga de `raw.githubusercontent.com` y apt usa la release `apt-<canal>` del proyecto, un repositorio flat firmado con la misma clave. La clave pública viaja dentro del script en vez de descargarse. Las instalaciones existentes cambian de source solas en el próximo `apt upgrade`, y Pages mantiene la copia antigua mientras tanto.
 - Instalador y accesos:
   - `install.sh` ya no instala el escritorio en servidores Debian, porque `graphical.target` dejó de contar como interfaz gráfica.

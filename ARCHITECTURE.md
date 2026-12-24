@@ -53,10 +53,14 @@ opcional.
 | `settings.rs` | Límites de recursos, pipeline y filtros de exclusión |
 | `capture.rs` | Socket `AF_PACKET` por interfaz (FFI), timeout de lectura, modo promiscuo |
 | `decode.rs` | Decodificación de tramas: Ethernet/VLAN/LLC, IPv4/IPv6, ARP, TCP/UDP/ICMP…, DNS, HTTP, SNI |
+| `appdecode.rs` | Decoders de aplicación (TLS, SSH, HTTP, NTP, SMB, LDAP, LLDP…) y parsers por puerto (DHCP, SNMP, Modbus, MQTT…); `DETAIL_KEYS` |
+| `facets.rs` | Facetas y columnas por protocolo (`data/protocol_facets.json`), con whitelist de claves |
+| `listings.rs` | Listados de paquetes, payloads, tags, sesiones, dominios, rutas, catálogo de IPs y snapshot de protocolo |
+| `feeds.rs` | Feeds del stream (`?feed=`): parámetros, intervalo y carga de cada entrega |
 | `sniffer.rs` | Motor de captura: hilos por interfaz, caché acotada, jobs, whitelist, ámbitos y exclusiones |
 | `packets.rs` | Persistencia de paquetes, flujos, tags, payloads, sesiones, dominios y rutas |
 | `runtime.rs` | Modo, motores e interfaces seleccionadas; difunde `runtime_mode` |
-| `realtime.rs` | Hub, tickets y stream SSE del canal en tiempo real |
+| `realtime.rs` | Hub, tickets, stream SSE, suscripciones periódicas y su hilo repartidor |
 | `netutil.rs` | Clasificación de IPs (como `ipaddress`), CIDR, IPs e interfaces locales |
 | `text.rs` | Texto imprimible del payload y redacción de credenciales |
 | `web.rs` | Consola estática, resolución segura de rutas, CSP |
