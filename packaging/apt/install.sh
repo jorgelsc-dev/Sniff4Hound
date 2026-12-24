@@ -22,11 +22,29 @@ set -eu
 GITHUB_REPO="jorgelsc-dev/Sniff4Hound"
 INSTALL_URL="https://raw.githubusercontent.com/$GITHUB_REPO/main/packaging/apt/install.sh"
 RELEASES_URL="https://github.com/$GITHUB_REPO/releases/download"
-KEYRING="/usr/share/keyrings/sniff4hound-archive-keyring.gpg"
+KEYRING="/usr/share/keyrings/sniff4hound-archive-keyring.asc"
+# Earlier installs kept the key here, downloaded; replaced by the copy below.
+OLD_KEYRING="/usr/share/keyrings/sniff4hound-archive-keyring.gpg"
 SOURCES="/etc/apt/sources.list.d/sniff4hound.sources"
-# Fingerprint of the repository signing key; a mismatching key is rejected.
-# docs-pages.yml checks it against the key it signs with.
-EXPECTED_FINGERPRINT="66CB567ACA0AAA6B008B22D6476DCB556A8F10E9"
+# The repository signing key travels inside this script, so apt trusts
+# exactly this key and nothing fetched from the release can add another.
+# Fingerprint 66CB567ACA0AAA6B008B22D6476DCB556A8F10E9; docs-pages.yml
+# checks that this block holds that single key and that it signs the
+# repository.
+write_keyring() {
+  cat > "$1" <<'ARCHIVE_KEY'
+-----BEGIN PGP PUBLIC KEY BLOCK-----
+
+mDMEay1nOhYJKwYBBAHaRw8BAQdA6OT9aOAG/JOVx10HhBHobcVWpJMYIYJYDwB9
+Ye7OZcu0LlNuaWZmNEhvdW5kIEFQVCA8YXB0QHNuaWZmNGhvdW5kLmpvcmdlbHNj
+LmRldj6IlgQTFgoAPhYhBGbLVnrKCqprAIsi1kdty1VqjxDpBQJrLWc6AhsDBQkJ
+ZgGABQsJCAcCBhUKCQgLAgQWAgMBAh4BAheAAAoJEEdty1VqjxDp2sUA/Akdit7T
+U0n5Nz5H5n03SCOSPWTZxbI01kJ/3lwysf5KAPsG93a96OFn0QXZoWqEf9pxkTwj
+HCPI2hhUip9JpQpXCg==
+=d0mi
+-----END PGP PUBLIC KEY BLOCK-----
+ARCHIVE_KEY
+}
 
 say() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[!]\033[0m %s\n' "$*" >&2; }
@@ -108,31 +126,12 @@ operator_user() {
   fi
 }
 
-download() {
-  if command -v curl >/dev/null 2>&1; then
-    curl -fsSL --proto '=https' --tlsv1.2 -o "$2" "$1"
-  elif command -v wget >/dev/null 2>&1; then
-    wget -q --https-only -O "$2" "$1"
-  else
-    die "Necesito curl o wget: sudo apt-get install curl"
-  fi
-}
-
-check_fingerprint() {
-  case "$EXPECTED_FINGERPRINT" in
-    @*@) warn "Este install.sh no trae huella fijada; se confía en HTTPS para la clave."; return 0 ;;
-  esac
-  command -v gpg >/dev/null 2>&1 || { apt-get install -y -qq gnupg >/dev/null || die "No se pudo instalar gnupg para verificar la clave"; }
-  found="$(gpg --batch --with-colons --show-keys "$1" 2>/dev/null | awk -F: '$1=="fpr"{print $10; exit}')"
-  [ "$found" = "$EXPECTED_FINGERPRINT" ] || die "La clave del repositorio no coincide (esperada $EXPECTED_FINGERPRINT, recibida ${found:-ninguna})"
-}
-
 uninstall() {
   say "Eliminando paquetes de Sniff4Hound"
   user="$(operator_user || true)"
   [ -z "$user" ] || remove_desktop_shortcut "$user"
   apt-get remove -y sniff4hound-desktop sniff4hound || true
-  rm -f "$SOURCES" "$KEYRING" /etc/apt/sources.list.d/sniff4hound.list
+  rm -f "$SOURCES" "$KEYRING" "$OLD_KEYRING" /etc/apt/sources.list.d/sniff4hound.list
   apt-get update -qq || true
   say "Listo. Los datos siguen en /var/lib/sniff4hound (apt purge sniff4hound para borrarlos)."
 }
@@ -162,17 +161,15 @@ main() {
 
   [ "$(id -u)" -eq 0 ] || die "Ejecuta como root: curl -fsSL $INSTALL_URL | sudo sh"
   REPO_URL="$RELEASES_URL/apt-$channel/"
-  KEYRING_URL="${REPO_URL}sniff4hound-archive-keyring.gpg"
   command -v apt-get >/dev/null 2>&1 || die "Solo sistemas basados en Debian/Ubuntu (apt)."
   arch="$(dpkg --print-architecture)"
   case "$arch" in amd64) ;; *) die "Arquitectura $arch aún no publicada (solo amd64)." ;; esac
 
   say "Configurando el repositorio APT de Sniff4Hound ($channel)"
-  tmp="$(mktemp -d)"
-  trap 'rm -rf "$tmp"' EXIT INT TERM
-  download "$KEYRING_URL" "$tmp/keyring.gpg"
-  check_fingerprint "$tmp/keyring.gpg"
-  install -D -m 0644 "$tmp/keyring.gpg" "$KEYRING"
+  install -d -m 0755 "$(dirname "$KEYRING")"
+  write_keyring "$KEYRING"
+  chmod 0644 "$KEYRING"
+  rm -f "$OLD_KEYRING"
   cat > "$SOURCES" <<EOF
 # Sniff4Hound ($channel) — managed by $INSTALL_URL
 Types: deb

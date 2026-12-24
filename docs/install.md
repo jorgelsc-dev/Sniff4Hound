@@ -17,8 +17,10 @@ curl -fsSL https://raw.githubusercontent.com/jorgelsc-dev/Sniff4Hound/main/packa
 
 El script:
 
-1. descarga la clave del repositorio, comprueba su huella (fijada en el propio
-   `install.sh`, `66CB567A…8F10E9`) y la guarda en `/usr/share/keyrings/sniff4hound-archive-keyring.gpg`;
+1. escribe la clave pública del repositorio, que viaja dentro del propio
+   `install.sh` (huella `66CB567A…8F10E9`), en
+   `/usr/share/keyrings/sniff4hound-archive-keyring.asc`. No la descarga, así
+   que nada servido por la release puede añadir otra clave de confianza;
 2. escribe `/etc/apt/sources.list.d/sniff4hound.sources` (deb822, `Suites: ./`, con `Signed-By`);
 3. ejecuta `apt-get update` e instala `sniff4hound`;
 4. instala también `sniff4hound-desktop` si la máquina tiene escritorio gráfico,
@@ -107,7 +109,7 @@ firmado con una clave de usar y tirar. Receta y resultados en
 FLAT_DIR=/tmp/flat packaging/apt/build_repo.sh /tmp/legacy next=debs/next   # con APT_SIGNING_KEY de prueba
 mkdir -p /tmp/gh/releases/download && ln -s /tmp/flat/next /tmp/gh/releases/download/apt-next
 python3 -m http.server 8765 --bind 127.0.0.1 --directory /tmp/gh
-# install.sh con RELEASES_URL=http://127.0.0.1:8765/releases/download y la huella de prueba
+# install.sh con RELEASES_URL=http://127.0.0.1:8765/releases/download y la clave pública de prueba
 docker run -d --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
   --network host --tmpfs /run --tmpfs /run/lock <imagen debian/ubuntu con systemd>
 ```
@@ -123,8 +125,8 @@ docker run -d --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
   job `apt-release` lo sube como assets de la release `apt-<suite>`: primero
   los `.deb`, luego los índices y por último `InRelease`, y borra los paquetes
   que ya no figuran. Ese job no tiene la clave ni hace checkout.
-- El job `apt` falla si la huella fijada en `install.sh` no es la de la clave
-  con la que firma.
+- El job `apt` falla si el bloque de clave de `install.sh` no contiene
+  exactamente una clave, o si esa clave no es la que firma.
 - Copia heredada: Pages sigue sirviendo `/apt` e `/install.sh` en
   `sniff4hound.jorgelsc.dev` mientras queden máquinas antiguas. El postinst de
   `sniff4hound` reescribe un `sniff4hound.sources` que aún apunte a esa
@@ -143,7 +145,7 @@ docker run -d --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
   rm -rf "$GNUPGHOME"
   ```
 
-  Si la clave rota, actualiza `EXPECTED_FINGERPRINT` en `install.sh` en el
+  Si la clave rota, sustituye el bloque de clave pública de `install.sh` en el
   mismo cambio, y las máquinas ya configuradas deben volver a ejecutar el
   script. El respaldo de la clave actual está fuera del repositorio (ver
   `context.md`).

@@ -143,11 +143,16 @@ jobs:
             stable="$RUNNER_TEMP/debs/stable" next="$RUNNER_TEMP/debs/next"
           fingerprint="$(gpg --batch --with-colons --show-keys apt-site/apt/sniff4hound-archive-keyring.gpg | awk -F: '$1=="fpr"{print $10; exit}')"
           [ -n "$fingerprint" ] || { echo "no fingerprint in the exported keyring" >&2; exit 1; }
-          # install.sh pins the fingerprint in the repository; a rotated key
-          # must be committed there first, or every new install would fail.
-          pinned="$(sed -n 's/^EXPECTED_FINGERPRINT="\(.*\)"$/\1/p' packaging/apt/install.sh)"
-          if [ "$pinned" != "$fingerprint" ]; then
-            echo "::error title=APT key mismatch::install.sh pins ${pinned:-nothing} but the signing key is $fingerprint" >&2
+          # install.sh carries the public key itself; a rotated key must be
+          # committed there first, or every new install would reject the
+          # repository. The block must hold exactly the signing key.
+          sed -n '/^-----BEGIN PGP PUBLIC KEY BLOCK-----$/,/^-----END PGP PUBLIC KEY BLOCK-----$/p' \
+            packaging/apt/install.sh > "$RUNNER_TEMP/embedded.asc"
+          embedded="$(gpg --batch --with-colons --show-keys "$RUNNER_TEMP/embedded.asc")"
+          keys="$(awk -F: '$1=="pub"' <<<"$embedded" | wc -l)"
+          embedded_fpr="$(awk -F: '$1=="fpr"{print $10; exit}' <<<"$embedded")"
+          if [ "$keys" -ne 1 ] || [ "$embedded_fpr" != "$fingerprint" ]; then
+            echo "::error title=APT key mismatch::install.sh embeds $keys key(s), ${embedded_fpr:-none}; the signing key is $fingerprint" >&2
             exit 1
           fi
           # Legacy copy for machines still pointed at the Pages address.
