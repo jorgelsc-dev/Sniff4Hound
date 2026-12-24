@@ -12,7 +12,7 @@ Ajustes.
   - `flows`;
   - `domains`.
 
-  El CSV sigue RFC 4180 con `\r\n`. Una celda que empieza por `=`, `+`, `-` o `@` (también tras espacios), o por tabulador o salto de línea, lleva delante un `'` para que la hoja de cálculo no la ejecute como fórmula. La descarga lleva `Content-Disposition` y `Access-Control-Expose-Headers`.
+  El CSV sigue RFC 4180 con `\r\n`. Una celda que empieza por `=`, `+`, `-` o `@` (también tras espacios), o por tabulador o salto de línea, lleva delante un `'` para que la hoja de cálculo no la ejecute como fórmula. También lo lleva una fórmula que sigue a `,`, `;`, tabulador, `|` o salto de línea dentro de la celda, porque una hoja que separa por `;` (la opción por defecto en muchos idiomas) o un lector que ignora las comillas empieza ahí otra celda. La descarga lleva `Content-Disposition` y `Access-Control-Expose-Headers`.
 - La búsqueda de `alerts` es por entidad exacta, como en Python tras el hallazgo 1.21:
   - una IP casa con el origen o el destino en sus formas cruda y canónica;
   - un dominio casa con `domain` o con `http_host` sin el puerto;
@@ -37,7 +37,7 @@ Ajustes.
 - `cargo fmt --check` y `cargo clippy --all-targets -- -D warnings` no dan avisos.
 - `cargo test` pasa 138 tests unitarios y 21 de integración.
 - Tests unitarios:
-  - `csv_is_rfc4180_and_formula_safe`: comillas, comas, saltos de línea y las fórmulas `=`, ` -1` y `\t`;
+  - `csv_is_rfc4180_and_formula_safe`: comillas, comas, saltos de línea, las fórmulas `=`, ` -1` y `\t`, y fórmulas tras separador (`x;=1+1`, `y\t @SUM(1)`, `a, -b|+c`, `z\n=x`); `a-b;c=d` no se toca;
   - `formats_and_filenames`;
   - `config_validation_matches_python`;
   - `sink_rotates_and_prunes_by_count`;
@@ -101,4 +101,18 @@ Acceptance criteria:
 PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/440
 Status: ready for review
 Validation (when fixed): cargo test --test api realtime_commands_answer_on_the_stream — ok
+```
+
+```text
+Title: [medium] El CSV solo neutralizaba fórmulas al principio de la celda
+Owner: Claude (fase 2c)
+Severity: medium — paridad con Python; un valor capturado como `x;=1+1` en un banner o dominio se abre como fórmula en una hoja que separa por `;` (o por tabulador), aunque la celda vaya entre comillas para el lector con `,`
+Evidence:
+- revisión de seguridad del commit 21d16c8: rust/src/export.rs `cell` / `quote`
+- Python `export.py` `_csv_cell` solo miraba el primer carácter tras los blancos
+Acceptance criteria:
+- un `'` precede a `= + - @` cuando siguen a `,`, `;`, tabulador, `|` o salto de línea, tras blancos opcionales; el resto del valor no cambia (hecho)
+PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/440
+Status: ready for review
+Validation (when fixed): cargo test --lib export — csv_is_rfc4180_and_formula_safe ok
 ```

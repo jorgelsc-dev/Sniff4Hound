@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Fase 2c de la migración a Rust: exportación y logs.
-  - Vuelve «Exportar indicadores»: `/api/export/{alerts,endpoints,flows,domains}` en CSV o JSON. Las celdas que parecen fórmulas llevan delante un `'`, y la búsqueda de alertas es por IP o dominio exactos.
+  - Vuelve «Exportar indicadores»: `/api/export/{alerts,endpoints,flows,domains}` en CSV o JSON. Las celdas que parecen fórmulas llevan delante un `'`, también cuando la fórmula sigue a un `;`, tabulador o salto de línea dentro del valor, y la búsqueda de alertas es por IP o dominio exactos.
   - Vuelve el panel «Logs» de Ajustes: el runtime escribe `logs/web.ndjson` y `logs/capture.ndjson` en la carpeta de datos, con rotación por tamaño, copias y retención. El nivel cambia sin reiniciar. El journal sigue recibiendo las mismas líneas.
   - Un endpoint aún no migrado pedido por el stream en tiempo real responde 501, como por HTTP, en vez de «no such route».
 - Fase 4b de la migración a Rust: detección.

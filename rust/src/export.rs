@@ -414,14 +414,38 @@ fn cell(value: Option<&Json>) -> String {
             let formula = s
                 .trim_start_matches([' ', '\t', '\r', '\n'])
                 .starts_with(['=', '+', '-', '@']);
+            let inner = guard_after_separators(s);
             if formula || s.starts_with(['\t', '\r', '\n']) {
-                format!("'{s}")
+                format!("'{inner}")
             } else {
-                s.clone()
+                inner
             }
         }
         Some(v) => crate::error::py_str(v),
     }
+}
+
+/// A spreadsheet that splits on `;` or tab (the default in many locales),
+/// or a reader that ignores quotes, starts a new cell after a separator or
+/// line break inside the value; a formula there would run. Python only
+/// guarded the start of the value: here a `'` also goes before a formula
+/// character that follows one of those, after optional blanks.
+fn guard_after_separators(text: &str) -> String {
+    const SEPARATORS: [char; 6] = [',', ';', '\t', '|', '\r', '\n'];
+    let mut out = String::with_capacity(text.len());
+    let mut after_separator = false;
+    for ch in text.chars() {
+        if after_separator && matches!(ch, '=' | '+' | '-' | '@') {
+            out.push('\'');
+            after_separator = false;
+        } else if SEPARATORS.contains(&ch) {
+            after_separator = true;
+        } else if ch != ' ' {
+            after_separator = false;
+        }
+        out.push(ch);
+    }
+    out
 }
 
 /// Python `csv` with `QUOTE_MINIMAL`: quoted only when it holds a comma, a
@@ -495,10 +519,16 @@ mod tests {
                 "d" => 42i64,
             },
             obj! { "a" => " -1", "b" => "\tlead" },
+            obj! { "a" => "x;=1+1", "b" => "y\t @SUM(1)", "c" => "a, -b|+c", "d" => "z\n=x" },
+            obj! { "a" => "a-b;c=d", "b" => "1;2" },
         ];
         assert_eq!(
             rows_to_csv(&fields, &rows),
-            "a,b,c,d\r\n'=SUM(A1),\"x,\"\"y\"\"\nz\",True,42\r\n' -1,'\tlead,,\r\n"
+            concat!(
+                "a,b,c,d\r\n'=SUM(A1),\"x,\"\"y\"\"\nz\",True,42\r\n' -1,'\tlead,,\r\n",
+                "x;'=1+1,y\t '@SUM(1),\"a, '-b|'+c\",\"z\n'=x\"\r\n",
+                "a-b;c=d,1;2,,\r\n"
+            )
         );
     }
 
