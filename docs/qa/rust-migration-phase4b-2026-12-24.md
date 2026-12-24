@@ -48,7 +48,7 @@ Con esta fase el runtime vuelve a guardar alertas. Con `persist_mode=alerts` (el
 ## Validación ejecutada
 
 - `cargo fmt --check` y `cargo clippy --all-targets -- -D warnings` no dan avisos.
-- `cargo test` pasa 129 tests unitarios y 20 de integración.
+- `cargo test` pasa 131 tests unitarios y 20 de integración.
 - Paridad con Python:
   - Las 29 465 filas del seed coinciden byte a byte con `builtin_monitor_seed_fields()` (SHA-256 `2992da26…8576`).
   - Los rulesets coinciden con su SHA-256 (`733eea42…ff86`).
@@ -147,13 +147,13 @@ Owner: Claude (fase 4b)
 Severity: medium — un flood desde IPs falsas llenaba memoria por clave; y, según la revisión de seguridad del commit, una sola fuente también: cada paquete añadía un evento a su ventana, y el port scan recorría todos los eventos en cada paquete (CPU cuadrática)
 Evidence:
 - rust/src/anomaly.rs `Windows` (MAX_KEYS = 50 000; poda las claves viejas y, si no basta, vacía y cuenta un reset)
-- `Windows::record` guarda como mucho `threshold` eventos por clave; el port scan guarda un instante por puerto (`ScanSource`) y poda como mucho una vez por segundo
-- tests `disabled_or_absent_detectors_stay_quiet_and_state_is_bounded` y `one_source_cannot_grow_a_window` (10 000 SYN de una fuente: ventanas ≤ umbral, 1 puerto)
+- `Windows::record` guarda como mucho `threshold` eventos por clave; el port scan guarda por fuente como mucho `scan_ports` puertos y su último aviso (`ScanSource`), así que el cooldown comparte el tope de la tabla (segunda revisión: el mapa de avisos y los puertos por fuente aún podían crecer)
+- tests `disabled_or_absent_detectors_stay_quiet_and_state_is_bounded`, `one_source_cannot_grow_a_window` (10 000 SYN de una fuente: ventanas ≤ umbral, 1 puerto) y `a_source_keeps_at_most_its_threshold_of_ports` (5000 puertos: 15 guardados, una alerta)
 Acceptance criteria:
 - el número de claves no pasa de MAX_KEYS y ninguna ventana pasa de su umbral (hecho)
 PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/439
 Status: ready for review
-Validation (when fixed): cargo test --lib anomaly — 6 passed
+Validation (when fixed): cargo test --lib anomaly — 7 passed
 ```
 
 ```text
@@ -161,14 +161,14 @@ Title: [medium] Llenar la tabla ARP con IPs falsas borraba las vinculaciones con
 Owner: Claude (fase 4b)
 Severity: medium — con 50 000 IPs falsas el detector vaciaba `arp_bindings`, y un spoof del gateway justo después pasaba por primera vez visto (revisión de seguridad del commit)
 Evidence:
-- rust/src/anomaly.rs `arp_spoof`: con la tabla llena no aprende IPs nuevas, conserva las conocidas y cuenta `arp_saturated`
-- test `arp_spoof_reads_the_claimed_mac_and_keeps_its_baseline`
+- rust/src/anomaly.rs `arp_spoof`: con la tabla llena expulsa primero las IPs vistas una sola vez y conserva las confirmadas; si sigue llena, no aprende IPs nuevas, cuenta `arp_saturated` y avisa («ARP table full», con cooldown). Segunda revisión: rechazar sin más dejaba ciego al detector para IPs nuevas
+- tests `arp_spoof_reads_the_claimed_mac_and_keeps_its_baseline` y `a_full_arp_table_of_confirmed_bindings_reports_saturation`
 Acceptance criteria:
-- tras saturar la tabla, un cambio de MAC del gateway da alerta (hecho)
+- tras inundar la tabla, un cambio de MAC del gateway da alerta, y una tabla llena de vinculaciones confirmadas avisa de la saturación (hecho)
 - seguimiento: exponer `arp_saturated` en las métricas
 PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/439
 Status: ready for review
-Validation (when fixed): cargo test --lib anomaly — 6 passed
+Validation (when fixed): cargo test --lib anomaly — 7 passed
 ```
 
 ```text
@@ -179,11 +179,12 @@ Evidence:
 - rust/src/anomaly.rs `arp_spoof` usa `arp_sender_mac` (o `eth_src` si falta) y los opcodes 1 y 2
 - test `arp_spoof_reads_the_claimed_mac_and_keeps_its_baseline` (misma MAC Ethernet, distinta MAC en el cuerpo → alerta)
 - la discrepancia Ethernet/ARP ya la registra el historial como evento `mac_mismatch`
+- segunda revisión: una MAC de broadcast o cero reclamada para una IP conocida se descartaba en silencio; ahora avisa y no se aprende
 Acceptance criteria:
-- un cambio de la MAC reclamada en el cuerpo ARP da alerta (hecho)
+- un cambio de la MAC reclamada en el cuerpo ARP da alerta, también hacia una MAC centinela (hecho)
 PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/439
 Status: ready for review
-Validation (when fixed): cargo test --lib anomaly — 6 passed
+Validation (when fixed): cargo test --lib anomaly — 7 passed
 ```
 
 ```text
