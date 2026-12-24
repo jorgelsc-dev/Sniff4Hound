@@ -48,7 +48,7 @@ Con esta fase el runtime vuelve a guardar alertas. Con `persist_mode=alerts` (el
 ## Validación ejecutada
 
 - `cargo fmt --check` y `cargo clippy --all-targets -- -D warnings` no dan avisos.
-- `cargo test` pasa 131 tests unitarios y 20 de integración.
+- `cargo test` pasa 132 tests unitarios y 20 de integración.
 - Paridad con Python:
   - Las 29 465 filas del seed coinciden byte a byte con `builtin_monitor_seed_fields()` (SHA-256 `2992da26…8576`).
   - Los rulesets coinciden con su SHA-256 (`733eea42…ff86`).
@@ -153,7 +153,7 @@ Acceptance criteria:
 - el número de claves no pasa de MAX_KEYS y ninguna ventana pasa de su umbral (hecho)
 PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/439
 Status: ready for review
-Validation (when fixed): cargo test --lib anomaly — 7 passed
+Validation (when fixed): cargo test --lib anomaly — 8 passed
 ```
 
 ```text
@@ -161,14 +161,15 @@ Title: [medium] Llenar la tabla ARP con IPs falsas borraba las vinculaciones con
 Owner: Claude (fase 4b)
 Severity: medium — con 50 000 IPs falsas el detector vaciaba `arp_bindings`, y un spoof del gateway justo después pasaba por primera vez visto (revisión de seguridad del commit)
 Evidence:
-- rust/src/anomaly.rs `arp_spoof`: con la tabla llena expulsa primero las IPs vistas una sola vez y conserva las confirmadas; si sigue llena, no aprende IPs nuevas, cuenta `arp_saturated` y avisa («ARP table full», con cooldown). Segunda revisión: rechazar sin más dejaba ciego al detector para IPs nuevas
-- tests `arp_spoof_reads_the_claimed_mac_and_keeps_its_baseline` y `a_full_arp_table_of_confirmed_bindings_reports_saturation`
+- rust/src/anomaly.rs `arp_spoof` / `arp_make_room`: con la tabla llena solo expulsa las IPs vistas una vez en el último minuto (el flood) y las que llevan 24 h sin verse, como mucho una pasada por segundo; las antiguas se conservan aunque se vieran una sola vez. Si sigue llena no aprende IPs nuevas. Cuenta `arp_saturated` y avisa («ARP table full», con cooldown) en cuanto expulsa o rechaza
+- iteraciones de la revisión: (2) rechazar sin más dejaba ciego al detector para IPs nuevas; (3) expulsar todo lo visto una vez dejaba al atacante borrar hosts tranquilos, y la pasada O(n) corría con cada IP nueva
+- tests `arp_spoof_reads_the_claimed_mac_and_keeps_its_baseline`, `a_full_arp_table_of_confirmed_bindings_reports_saturation` y `an_old_one_off_binding_survives_a_flood`
 Acceptance criteria:
 - tras inundar la tabla, un cambio de MAC del gateway da alerta, y una tabla llena de vinculaciones confirmadas avisa de la saturación (hecho)
 - seguimiento: exponer `arp_saturated` en las métricas
 PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/439
 Status: ready for review
-Validation (when fixed): cargo test --lib anomaly — 7 passed
+Validation (when fixed): cargo test --lib anomaly — 8 passed
 ```
 
 ```text
@@ -180,11 +181,12 @@ Evidence:
 - test `arp_spoof_reads_the_claimed_mac_and_keeps_its_baseline` (misma MAC Ethernet, distinta MAC en el cuerpo → alerta)
 - la discrepancia Ethernet/ARP ya la registra el historial como evento `mac_mismatch`
 - segunda revisión: una MAC de broadcast o cero reclamada para una IP conocida se descartaba en silencio; ahora avisa y no se aprende
+- tercera revisión: ese aviso compartía cooldown con la IP y silenciaba un cambio real justo después; el cooldown es ahora por (IP, MAC reclamada)
 Acceptance criteria:
 - un cambio de la MAC reclamada en el cuerpo ARP da alerta, también hacia una MAC centinela (hecho)
 PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/439
 Status: ready for review
-Validation (when fixed): cargo test --lib anomaly — 7 passed
+Validation (when fixed): cargo test --lib anomaly — 8 passed
 ```
 
 ```text

@@ -12,12 +12,12 @@
 //! no more events than its threshold, so a flood from one source cannot
 //! grow a window either. The port scan keeps one entry per port, not per
 //! packet, and no more ports than its threshold. ARP bindings are a
-//! baseline: when the table is full, the addresses claimed only once are
-//! dropped first and the confirmed ones stay; if it is still full, new
-//! addresses are not learned and the saturation itself is reported. So
-//! flooding spoofed addresses cannot wipe the gateway's binding before a
-//! real spoof. A broadcast or zero MAC claimed for a known address is
-//! reported, not learned.
+//! baseline: when the table is full, only the addresses claimed once in the
+//! last minute (a flood) and those silent for a day are dropped, at most
+//! once a second, and the saturation is reported; older bindings stay, so
+//! flooding spoofed addresses cannot wipe the gateway's before a real
+//! spoof. A broadcast or zero MAC claimed for a known address is reported,
+//! not learned, and alert cooldowns are per claimed MAC.
 //!
 //! The ARP spoof check reads the MAC the ARP body claims
 //! (`arp_sender_mac`), which is what a cache learns, and looks at requests
@@ -174,13 +174,22 @@ struct ScanSource {
 struct Binding {
     mac: String,
     seen: u32,
+    first: Instant,
+    last: Instant,
 }
+
+/// A binding claimed once within this long is what a flood of spoofed
+/// addresses looks like: when the table is full, those go first.
+const ARP_FLOOD_AGE: Duration = Duration::from_secs(60);
+/// A binding not heard from for this long has left the network.
+const ARP_STALE_AGE: Duration = Duration::from_secs(24 * 3600);
 
 #[derive(Default)]
 struct State {
     arp_bindings: HashMap<String, Binding>,
     arp_alerts: HashMap<String, Instant>,
     arp_saturated: u64,
+    arp_pruned: Option<Instant>,
     icmp: Windows<()>,
     scan: HashMap<String, ScanSource>,
     syn: Windows<()>,
@@ -226,45 +235,73 @@ impl State {
             if sentinel {
                 return None;
             }
+            let mut saturated = false;
             if self.arp_bindings.len() >= MAX_KEYS {
-                // Addresses claimed once are the cheap ones to forge: they go
-                // first, and the bindings confirmed over time stay.
-                self.arp_bindings.retain(|_, b| b.seen > 1);
-                let bindings = &self.arp_bindings;
-                self.arp_alerts
-                    .retain(|k, _| k.is_empty() || bindings.contains_key(k));
+                saturated = self.arp_make_room(now);
             }
-            if self.arp_bindings.len() >= MAX_KEYS {
-                self.arp_saturated += 1;
-                return self.arp_cooled("", now, cooldown).then(|| {
-                    format!(
-                        "ARP table full: {MAX_KEYS} addresses claimed, new ones are not learned"
-                    )
-                });
+            if self.arp_bindings.len() < MAX_KEYS {
+                self.arp_bindings.insert(
+                    ip,
+                    Binding {
+                        mac,
+                        seen: 1,
+                        first: now,
+                        last: now,
+                    },
+                );
+            } else {
+                saturated = true;
             }
-            self.arp_bindings.insert(ip, Binding { mac, seen: 1 });
-            return None;
+            if !saturated {
+                return None;
+            }
+            self.arp_saturated += 1;
+            return self.arp_cooled("", now, cooldown).then(|| {
+                format!(
+                    "ARP table full: {MAX_KEYS} addresses claimed, recent one-off claims dropped"
+                )
+            });
         };
+        binding.last = now;
         if binding.mac == mac {
             binding.seen = binding.seen.saturating_add(1);
             return None;
         }
         let known = binding.mac.clone();
         // A broadcast or zero MAC is never a real owner: it is reported for a
-        // known address but not learned.
+        // known address but not learned. The binding keeps its history, so a
+        // spoofed change does not make the address look newly seen.
         if !sentinel {
-            *binding = Binding {
-                mac: mac.clone(),
-                seen: 1,
-            };
+            binding.mac = mac.clone();
         }
-        if !self.arp_cooled(&ip, now, cooldown) {
+        // The cooldown is per claimed MAC, so one claim cannot silence another.
+        if !self.arp_cooled(&format!("{ip}|{mac}"), now, cooldown) {
             return None;
         }
         Some(format!("{ip} now claimed by {mac}, previously {known}"))
     }
 
-    /// Per-address ARP alert cooldown ("" is the saturation alert).
+    /// Frees room in a full ARP table: drops the recent one-off claims (a
+    /// flood of spoofed addresses) and the bindings gone for a day, keeping
+    /// every older or confirmed one. At most one pass a second. True when
+    /// it dropped something, which is worth reporting.
+    fn arp_make_room(&mut self, now: Instant) -> bool {
+        if self
+            .arp_pruned
+            .is_some_and(|t| now.duration_since(t) < secs(1))
+        {
+            return false;
+        }
+        self.arp_pruned = Some(now);
+        let before = self.arp_bindings.len();
+        self.arp_bindings.retain(|_, b| {
+            let flood = b.seen <= 1 && now.duration_since(b.first) < ARP_FLOOD_AGE;
+            !flood && now.duration_since(b.last) < ARP_STALE_AGE
+        });
+        before > self.arp_bindings.len()
+    }
+
+    /// ARP alert cooldown per key ("" is the saturation alert).
     fn arp_cooled(&mut self, key: &str, now: Instant, cooldown: Duration) -> bool {
         if self
             .arp_alerts
@@ -272,6 +309,15 @@ impl State {
             .is_some_and(|t| now.duration_since(*t) < cooldown)
         {
             return false;
+        }
+        if self.arp_alerts.len() >= MAX_KEYS {
+            // Only cooldowns live here: forgetting them can repeat an alert,
+            // never hide one.
+            self.arp_alerts
+                .retain(|_, t| now.duration_since(*t) < cooldown);
+            if self.arp_alerts.len() >= MAX_KEYS {
+                self.arp_alerts.clear();
+            }
         }
         self.arp_alerts.insert(key.to_string(), now);
         true
@@ -737,6 +783,30 @@ mod tests {
         assert_eq!(
             engine.state.lock().unwrap().arp_bindings["10.0.0.2"].mac,
             "02:00:00:00:00:01"
+        );
+        // ...and does not silence a real change right after it.
+        let real_change = eval(&arp(2, fake, other));
+        assert_eq!(real_change.len(), 1, "{real_change:?}");
+    }
+
+    #[test]
+    fn an_old_one_off_binding_survives_a_flood() {
+        let engine = AnomalyEngine::new(Settings::from_env());
+        let cat = catalog();
+        let start = Instant::now();
+        let quiet = [10, 0, 0, 9];
+        let (real, fake) = ([2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2]);
+        engine.evaluate_at(&PacketView::new(&arp(2, real, quiet)), &cat, start);
+        let later = start + Duration::from_secs(120);
+        for i in 0..(MAX_KEYS + 5) {
+            let ip = [10, 1 + (i >> 16) as u8, (i >> 8) as u8, i as u8];
+            engine.evaluate_at(&PacketView::new(&arp(2, real, ip)), &cat, later);
+        }
+        let hits = engine.evaluate_at(&PacketView::new(&arp(2, fake, quiet)), &cat, later);
+        assert!(
+            hits.iter()
+                .any(|h| h.detail.starts_with("10.0.0.9 now claimed")),
+            "{hits:?}"
         );
     }
 
