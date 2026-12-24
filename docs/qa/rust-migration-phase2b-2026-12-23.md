@@ -22,7 +22,7 @@ Evidence:
 Acceptance criteria:
 - decidir journal o archivo propio; /api/logs/config aplica el nivel y /api/logs/tail devuelve las últimas líneas con el filtro de nivel
 - decisión (fase 2c): archivo NDJSON propio (`rust/src/logs.rs`) además de stderr para el journal
-PR/commit: PR de la fase 2c — docs/qa/rust-migration-phase2c-2026-12-24.md
+PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/440
 Status: ready for review
 Validation (when fixed): cargo test --test api log_settings_and_tail — ok; Electron, Ajustes → Logs lista logs/web.ndjson
 ```

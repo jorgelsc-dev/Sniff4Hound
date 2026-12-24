@@ -98,7 +98,7 @@ Evidence:
 - rust/src/api.rs `get_result`
 Acceptance criteria:
 - una ruta `/api/*` sin registrar responde 501 por el stream, como por HTTP; una ruta desconocida fuera de la API sigue dando 404 (hecho)
-PR/commit: PR de la fase 2c
+PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/440
 Status: ready for review
 Validation (when fixed): cargo test --test api realtime_commands_answer_on_the_stream — ok
 ```
