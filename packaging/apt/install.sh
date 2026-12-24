@@ -166,6 +166,12 @@ main() {
   case "$arch" in amd64) ;; *) die "Arquitectura $arch aún no publicada (solo amd64)." ;; esac
 
   say "Configurando el repositorio APT de Sniff4Hound ($channel)"
+  # A channel apt cannot read must not replace one that works.
+  previous=""
+  if [ -f "$SOURCES" ]; then
+    previous="$(mktemp)"
+    cp -p "$SOURCES" "$previous"
+  fi
   install -d -m 0755 "$(dirname "$KEYRING")"
   write_keyring "$KEYRING"
   chmod 0644 "$KEYRING"
@@ -179,8 +185,20 @@ Architectures: $arch
 Signed-By: $KEYRING
 EOF
   chmod 0644 "$SOURCES"
-  apt-get update -qq ||
+  if ! apt-get update -qq; then
+    if [ -n "$previous" ]; then
+      mv -f "$previous" "$SOURCES"
+      warn "Se restauró la configuración anterior de $SOURCES."
+    else
+      rm -f "$SOURCES"
+    fi
+    apt-get update -qq >/dev/null 2>&1 || true
+    if [ "$channel" = "stable" ]; then
+      die "El canal stable aún no publica paquetes (llega con v1.0.0). Usa: --channel next"
+    fi
     die "apt no pudo leer el repositorio $REPO_URL ($channel)"
+  fi
+  [ -z "$previous" ] || rm -f "$previous"
 
   if [ "$install_packages" -eq 0 ]; then
     say "Repositorio listo. Instala con: sudo apt install sniff4hound"

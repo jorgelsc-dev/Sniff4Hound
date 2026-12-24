@@ -207,6 +207,12 @@ jobs:
             suite="$(basename "$dir")"
             tag="apt-$suite"
             [ -f "$dir/InRelease" ] || { echo "missing $dir/InRelease" >&2; exit 1; }
+            # A suite with nothing in it (stable before v1.0.0) gets no
+            # release: install.sh reports it, and GitHub refuses empty assets.
+            if ! find "$dir" -maxdepth 1 -name '*.deb' | grep -q .; then
+              echo "[apt] $tag: sin paquetes, no se publica"
+              continue
+            fi
             if ! gh release view "$tag" >/dev/null 2>&1; then
               gh release create "$tag" --prerelease --latest=false \
                 --title "APT repository ($suite)" \
