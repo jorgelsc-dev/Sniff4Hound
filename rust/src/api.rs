@@ -2,7 +2,8 @@
 //! response shape; `/api/*` paths not ported yet answer `501` (after auth)
 //! so the console shows a clear error instead of a silent 404.
 
-use std::sync::{Arc, OnceLock, Weak};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::time::{Duration, Instant};
 
 use wsbuilder::sqlite::DbError;
 use wsbuilder::{arr, obj, App, Json, Request, Response};
@@ -18,7 +19,7 @@ use crate::realtime::{self, Hub, Session};
 use crate::runtime::{Runtime, ENGINES};
 use crate::store::{self, utc_now, Store, DETECTION_IP_SCOPES};
 use crate::web::{secure, WebRoot};
-use crate::{feeds, retention, settings};
+use crate::{alerts, feeds, monitors, retention, settings};
 
 /// Package version: the Debian version when built by packaging/deb/build.sh.
 pub const VERSION: &str = match option_env!("SNIFF4HOUND_BUILD_VERSION") {
@@ -197,6 +198,46 @@ pub const PORTED_ENDPOINTS: &[(&str, &str, &str)] = &[
         "POST",
         "/api/realtime/command",
         "Client action for a realtime session; the answer arrives on its stream.",
+    ),
+    (
+        "GET/POST/PUT/DELETE",
+        "/api/monitors/",
+        "Detection monitors: ?id= one, else a page (q, enabled, limit, offset, metadata=1); writes custom ones.",
+    ),
+    (
+        "GET",
+        "/api/monitors/stats",
+        "Monitor catalog counts only: total, enabled, builtin and custom. Cached for five seconds.",
+    ),
+    (
+        "GET",
+        "/api/monitors/traffic/",
+        "Summary counts plus monitors that have matched traffic.",
+    ),
+    (
+        "POST",
+        "/api/monitors/toggle",
+        "Enable/disable any monitor, including builtins, without editing or deleting it.",
+    ),
+    (
+        "GET/POST",
+        "/api/monitors/config",
+        "Monitor filter: persist only detections, minimum severity, generated info/low signals.",
+    ),
+    (
+        "GET",
+        "/api/monitors/packets/",
+        "Packets that matched a given monitor (?monitor_id, search, since, limit, offset).",
+    ),
+    (
+        "GET",
+        "/api/alerts/recent",
+        "Lean recent monitor-hit feed (5-tuple, severity, monitor_id, detail; no packet bodies).",
+    ),
+    (
+        "GET/POST/PUT/DELETE",
+        "/api/catalog/banner-rules/",
+        "Rulesets: list, create, update or delete custom ones.",
     ),
 ];
 
@@ -935,6 +976,183 @@ where
     })
 }
 
+type StatsCache = Arc<Mutex<Option<(Instant, Json)>>>;
+
+fn forget(cache: &StatsCache) {
+    *cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+fn required_id(payload: &Json) -> Result<String, crate::error::ApiError> {
+    let id = text_field(payload, "id").trim().to_string();
+    if id.is_empty() {
+        return Err(invalid("id is required"));
+    }
+    Ok(id)
+}
+
+/// Monitors, rulesets and stored alerts (Python `app.py` monitor routes).
+fn register_detection_routes(app: &mut App, state: &Arc<State>) {
+    let stats: StatsCache = Arc::new(Mutex::new(None));
+    let cache = Arc::clone(&stats);
+    app.api_methods(
+        "/api/monitors/stats",
+        &["GET"],
+        json_route(state, move |s, _| {
+            let mut slot = cache.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((at, value)) = slot.as_ref() {
+                if at.elapsed() <= Duration::from_secs(5) {
+                    return Ok(value.clone());
+                }
+            }
+            let value = monitors::catalog_stats(&s.store)?;
+            *slot = Some((Instant::now(), value.clone()));
+            Ok(value)
+        }),
+    );
+    let cache = Arc::clone(&stats);
+    app.api_methods(
+        "/api/monitors/",
+        &["GET", "POST", "PUT", "DELETE"],
+        listing_route(state, move |s, r| {
+            if r.method.eq_ignore_ascii_case("GET") {
+                let id = r.query_param("id").unwrap_or("").trim().to_string();
+                if !id.is_empty() {
+                    let Some(row) = monitors::get_monitor(&s.store, &id)? else {
+                        return Err(crate::error::ApiError::NotFound(
+                            "Monitor no encontrado".into(),
+                        ));
+                    };
+                    let counts = monitors::match_counts(&s.store, Some(&id))?;
+                    let n = counts.get(&id).copied().unwrap_or(0);
+                    return Ok(Response::json(&monitors::monitor_row(&row, n)));
+                }
+                let enabled = match r
+                    .query_param("enabled")
+                    .unwrap_or("")
+                    .trim()
+                    .to_lowercase()
+                    .as_str()
+                {
+                    "" => None,
+                    "1" | "true" => Some(true),
+                    "0" | "false" => Some(false),
+                    _ => return Err(invalid("enabled debe ser true o false")),
+                };
+                let limit = listings::parse_limit(r.query_param("limit"), 100, 500)?;
+                let offset = listings::parse_offset(r.query_param("offset"))?;
+                let q = r.query_param("q").unwrap_or("").trim().to_string();
+                let (items, total) = monitors::monitor_page(&s.store, limit, offset, &q, enabled)?;
+                if r.query_param("metadata") == Some("1") {
+                    return Ok(Response::json(&obj! {
+                        "items" => Json::Array(items),
+                        "total_available" => total,
+                        "limit" => limit,
+                        "offset" => offset,
+                    }));
+                }
+                return Ok(listing_response(items, total, offset));
+            }
+            let payload = read_json_body(r)?;
+            let result = if r.method.eq_ignore_ascii_case("DELETE") {
+                required_id(&payload).and_then(|id| {
+                    monitors::delete_monitor(&s.store, &id).map(|_| obj! { "status" => "ok" })
+                })
+            } else {
+                monitors::save_monitor(&s.store, &payload)
+            };
+            forget(&cache);
+            Ok(Response::json(&result?))
+        }),
+    );
+    app.api_methods(
+        "/api/monitors/traffic/",
+        &["GET"],
+        json_route(state, |s, _| {
+            Ok(obj! {
+                "stats" => monitors::catalog_stats(&s.store)?,
+                "monitors" => Json::Array(monitors::monitors_with_traffic(&s.store)?),
+            })
+        }),
+    );
+    let cache = Arc::clone(&stats);
+    app.api_methods(
+        "/api/monitors/toggle",
+        &["POST"],
+        json_route(state, move |s, r| {
+            let payload = read_json_body(r)?;
+            let id = required_id(&payload)?;
+            let enabled = required_bool(&payload, "enabled")?;
+            let result = monitors::set_monitor_enabled(&s.store, &id, enabled);
+            forget(&cache);
+            result
+        }),
+    );
+    app.api_methods(
+        "/api/monitors/config",
+        &["GET", "POST"],
+        json_route(state, |s, r| {
+            if is_post(r) {
+                monitors::set_monitor_config(&s.store, &read_json_body(r)?)
+            } else {
+                monitors::monitor_config_json(&s.store)
+            }
+        }),
+    );
+    app.api_methods(
+        "/api/monitors/packets/",
+        &["GET"],
+        listing_route(state, |s, r| {
+            let id = r.query_param("monitor_id").unwrap_or("").trim().to_string();
+            if id.is_empty() {
+                return Err(invalid("monitor_id is required"));
+            }
+            if monitors::get_monitor(&s.store, &id)?.is_none() {
+                return Err(invalid("monitor_id no corresponde a un monitor"));
+            }
+            let search = r.query_param("search").unwrap_or("").trim().to_string();
+            let limit =
+                listings::parse_limit(r.query_param("limit"), 200, listings::API_MAX_LIMIT)?;
+            let offset = listings::parse_offset(r.query_param("offset"))?;
+            let since = listings::parse_since_window(r.query_param("since").unwrap_or(""))?;
+            let (rows, total) =
+                alerts::monitor_packets(&s.store, &id, &search, limit, offset, &since)?;
+            Ok(listing_response(rows, total, offset))
+        }),
+    );
+    app.api_methods(
+        "/api/alerts/recent",
+        &["GET"],
+        listing_route(state, |s, r| {
+            let limit =
+                listings::parse_limit(r.query_param("limit"), 500, listings::API_MAX_LIMIT)?;
+            let offset = listings::parse_offset(r.query_param("offset"))?;
+            let since = listings::parse_since_window(r.query_param("since").unwrap_or(""))?;
+            let severity = r.query_param("severity").unwrap_or("").trim().to_string();
+            let (rows, total) = alerts::recent_alerts(&s.store, limit, offset, &since, &severity)?;
+            Ok(listing_response(rows, total, offset))
+        }),
+    );
+    app.api_methods(
+        "/api/catalog/banner-rules/",
+        &["GET", "POST", "PUT", "DELETE"],
+        json_route(state, |s, r| {
+            if r.method.eq_ignore_ascii_case("GET") {
+                let rows = monitors::list_rulesets(&s.store)?;
+                return Ok(Json::Array(
+                    rows.iter().map(monitors::ruleset_row).collect(),
+                ));
+            }
+            let payload = read_json_body(r)?;
+            if r.method.eq_ignore_ascii_case("DELETE") {
+                let id = required_id(&payload)?;
+                monitors::delete_ruleset(&s.store, &id)?;
+                return Ok(obj! { "status" => "ok" });
+            }
+            monitors::save_ruleset(&s.store, &payload)
+        }),
+    );
+}
+
 fn register_listing_routes(app: &mut App, state: &Arc<State>) {
     for (path, proto) in [
         ("/ports/", None),
@@ -1242,6 +1460,7 @@ pub fn register(app: &mut App, state: &Arc<State>) {
 
     register_store_routes(app, state);
     register_listing_routes(app, state);
+    register_detection_routes(app, state);
 
     let fallback_state = Arc::clone(state);
     app.fallback(move |request: &Request| {

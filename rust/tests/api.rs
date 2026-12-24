@@ -781,7 +781,7 @@ fn seed_capture(data: &std::path::Path) {
                 &sniff4hound::store::utc_now(),
             )
             .unwrap();
-        packets::register_packet(&store, 1, &packet, &packets::base_tags(&packet)).unwrap();
+        packets::register_packet(&store, 1, &packets::Pending::plain(packet.clone())).unwrap();
         packets::record_intel(&store, &packet).unwrap();
     }
 }
@@ -1159,4 +1159,215 @@ fn local_socket_pairs_a_browser_without_the_code() {
     );
     services.shutdown();
     let _ = std::fs::remove_dir_all(&data);
+}
+
+#[test]
+fn monitors_rulesets_and_alerts_over_http() {
+    use sniff4hound::decode::{Decoder, LinkType};
+    use sniff4hound::detect::Hit;
+    use sniff4hound::packets;
+    let (app, data) = app("monitors", true);
+    let body = r#"{"id":"custom-evil","name":"Evil marker","match":{"payload_contains":["evilmarker"]},"action":{"severity":"high","label":"Evil"}}"#;
+    let (status, saved) = send(&app, "POST", "/api/monitors/", body);
+    assert_eq!(status, 200, "{}", saved.dump());
+    assert_eq!(saved.get("source").and_then(Json::as_str), Some("custom"));
+    let (status, bad) = send(
+        &app,
+        "POST",
+        "/api/monitors/",
+        r#"{"name":"empty","match":{}}"#,
+    );
+    assert_eq!(status, 400, "{}", bad.dump());
+
+    let (status, text, headers) = get(&app, "/api/monitors/?q=evil", Some(CODE));
+    assert_eq!(status, 200);
+    assert_eq!(json(&text).as_array().unwrap().len(), 1);
+    assert_eq!(headers.get("X-Total-Available"), Some("1"));
+    let (_, text, _) = get(&app, "/api/monitors/?metadata=1&enabled=true", Some(CODE));
+    assert_eq!(
+        json(&text).get("total_available").and_then(Json::as_i64),
+        Some(1)
+    );
+    let (status, _, _) = get(&app, "/api/monitors/?enabled=maybe", Some(CODE));
+    assert_eq!(status, 400);
+    let (status, _, _) = get(&app, "/api/monitors/?id=nope", Some(CODE));
+    assert_eq!(status, 404);
+
+    let (status, off) = send(
+        &app,
+        "POST",
+        "/api/monitors/toggle",
+        r#"{"id":"custom-evil","enabled":false}"#,
+    );
+    assert_eq!(status, 200);
+    assert_eq!(off.get("enabled"), Some(&Json::Bool(false)));
+    let (status, _) = send(
+        &app,
+        "POST",
+        "/api/monitors/toggle",
+        r#"{"id":"custom-evil"}"#,
+    );
+    assert_eq!(status, 400);
+    send(
+        &app,
+        "POST",
+        "/api/monitors/toggle",
+        r#"{"id":"custom-evil","enabled":true}"#,
+    );
+
+    let (status, config) = send(
+        &app,
+        "POST",
+        "/api/monitors/config",
+        r#"{"min_severity":"medium"}"#,
+    );
+    assert_eq!(status, 200, "{}", config.dump());
+    assert_eq!(
+        config.get("min_severity").and_then(Json::as_str),
+        Some("medium")
+    );
+    let (status, _) = send(&app, "POST", "/api/monitors/config", "{}");
+    assert_eq!(status, 400);
+
+    let rule =
+        r#"{"id":"rule-evil","name":"Evil rule","match":{"payload_contains":["evilmarker"]}}"#;
+    assert_eq!(
+        send(&app, "POST", "/api/catalog/banner-rules/", rule).0,
+        200
+    );
+    let (_, text, _) = get(&app, "/api/catalog/banner-rules/", Some(CODE));
+    assert!(text.contains("rule-evil"));
+    assert_eq!(
+        send(
+            &app,
+            "DELETE",
+            "/api/catalog/banner-rules/",
+            r#"{"id":"rule-evil"}"#
+        )
+        .0,
+        200
+    );
+    assert_eq!(
+        send(&app, "DELETE", "/api/catalog/banner-rules/", "{}").0,
+        400
+    );
+
+    // A stored alert, tagged as the sniffer tags one.
+    {
+        let config = Config {
+            host: "127.0.0.1".parse().unwrap(),
+            port: 0,
+            data_dir: data.clone(),
+            web_dir: None,
+            require_auth: true,
+            security_code: Some(CODE.into()),
+            db_path: None,
+        };
+        let store = open_store(&config).unwrap();
+        let decoder = Decoder::new(Default::default());
+        let packet = decoder
+            .parse(
+                &ipv4_frame(6, 51000, 4444, b"hello evilmarker here"),
+                LinkType::Ethernet,
+                "eth0",
+                &sniff4hound::store::utc_now(),
+            )
+            .unwrap();
+        let hit = Hit {
+            monitor_id: "custom-evil".into(),
+            monitor_name: "Evil marker".into(),
+            tag: "custom-evil".into(),
+            label: "Evil".into(),
+            severity: "high".into(),
+            detail: String::new(),
+        };
+        let tags = packets::detection_tags(&packet, &[], &[hit]);
+        let item = packets::Pending {
+            packet,
+            tags,
+            rule_hits: vec![],
+            raw: true,
+        };
+        packets::register_packet(&store, 1, &item).unwrap();
+    }
+    let (status, text, headers) = get(
+        &app,
+        "/api/alerts/recent?severity=high,critical",
+        Some(CODE),
+    );
+    assert_eq!(status, 200);
+    let alerts = json(&text);
+    assert_eq!(alerts.as_array().unwrap().len(), 1, "{text}");
+    assert_eq!(
+        alerts
+            .at(0)
+            .unwrap()
+            .get("monitor_id")
+            .and_then(Json::as_str),
+        Some("custom-evil")
+    );
+    assert_eq!(
+        alerts.at(0).unwrap().get("detail").and_then(Json::as_str),
+        Some("")
+    );
+    assert_eq!(headers.get("X-Total-Available"), Some("1"));
+    let (_, text, _) = get(&app, "/api/alerts/recent?severity=low", Some(CODE));
+    assert_eq!(json(&text).as_array().unwrap().len(), 0);
+
+    let (status, text, _) = get(
+        &app,
+        "/api/monitors/packets/?monitor_id=custom-evil",
+        Some(CODE),
+    );
+    assert_eq!(status, 200, "{text}");
+    let rows = json(&text);
+    let row = rows.at(0).unwrap();
+    assert_eq!(
+        row.get("matched_value").and_then(Json::as_str),
+        Some("evilmarker")
+    );
+    assert!(row.get("raw_packet").is_none());
+    assert!(!row
+        .get("payload_hex")
+        .and_then(Json::as_str)
+        .unwrap()
+        .is_empty());
+    assert_eq!(get(&app, "/api/monitors/packets/", Some(CODE)).0, 400);
+    assert_eq!(
+        get(&app, "/api/monitors/packets/?monitor_id=nope", Some(CODE)).0,
+        400
+    );
+
+    let (_, text, _) = get(&app, "/api/monitors/traffic/", Some(CODE));
+    let traffic = json(&text);
+    assert_eq!(
+        traffic
+            .get("stats")
+            .unwrap()
+            .get("custom")
+            .and_then(Json::as_i64),
+        Some(1)
+    );
+    let monitors = traffic.get("monitors").unwrap();
+    assert_eq!(
+        monitors
+            .at(0)
+            .unwrap()
+            .get("match_count")
+            .and_then(Json::as_i64),
+        Some(1)
+    );
+    let (_, text, _) = get(&app, "/api/monitors/?id=custom-evil", Some(CODE));
+    assert_eq!(
+        json(&text).get("match_count").and_then(Json::as_i64),
+        Some(1)
+    );
+    let (_, text, _) = get(&app, "/api/monitors/stats", Some(CODE));
+    assert_eq!(json(&text).get("total").and_then(Json::as_i64), Some(1));
+
+    assert_eq!(
+        send(&app, "DELETE", "/api/monitors/", r#"{"id":"custom-evil"}"#).0,
+        200
+    );
+    assert_eq!(send(&app, "DELETE", "/api/monitors/", "{}").0, 400);
 }

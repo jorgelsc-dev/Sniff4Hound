@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Fase 4b de la migración a Rust: detección.
+  - Vuelven las alertas. Cada paquete no silenciado pasa por los rulesets, el catálogo integrado de monitores (29 465, 18 032 activos por defecto) y los detectores de anomalías. Con `persist_mode=alerts` se guardan las alertas, con sus tags `monitor`/`monitor_id`/`detail` y, si la retención raw está activa, sus bytes.
+  - Vuelven `/api/monitors/` (con `stats`, `traffic/`, `toggle`, `config` y `packets/`), `/api/alerts/recent` y `/api/catalog/banner-rules/`.
+  - Port scan, SYN flood, fuerza bruta y DNS flood ya saltan también con puertos con nombre (22, 80…), y DHCP rogue reconoce OFFER/ACK. En Python solo contaban los puertos sin nombre. El estado de los detectores está acotado.
+  - `/api/monitors/packets/` ya no devuelve `raw_packet`.
+  - Endurecido frente a evasión: los escaneos NULL/FIN/XMAS se ven también en puertos con nombre; el ARP spoof lee la MAC que reclama el cuerpo ARP, también en las peticiones, y llenar la tabla con IPs falsas ya no borra las vinculaciones conocidas; una petición enviada desde el puerto 80 ya no se salta las firmas generadas.
 - La app de escritorio ya no pide el código de seguridad. Lo obtiene del nuevo socket local del servicio (`/run/sniff4hound/local.sock`), que solo responde a root y a los miembros del grupo `sniff4hound`. La pertenencia se lee de `/etc/group` en cada conexión, así que funciona sin cerrar sesión tras instalar. El código sigue siendo obligatorio en cualquier navegador o equipo.
 - `sniff4hound` sin argumentos muestra un menú. Comandos nuevos:
   - `pair`: código temporal de un solo uso (10 min) para vincular otro navegador o equipo. Se canjea por un token de sesión.

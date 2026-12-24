@@ -3,12 +3,13 @@
 //! capture session's counters, and the domain/path catalogs.
 //!
 //! Raw bytes and the hex preview are only kept for alerting packets with
-//! raw retention on; detection is not ported yet, so they are never stored.
+//! raw retention on: the caller decides (`Pending::raw`).
 
 use wsbuilder::sqlite::{DbError, Row, Value};
 use wsbuilder::{obj, params, Json};
 
 use crate::decode::{tcp_port_protocol, udp_port_protocol, Packet};
+use crate::detect::Hit;
 use crate::store::{utc_now, Store};
 use crate::text::{normalize_text, redact_sensitive_text, PAYLOAD_TEXT_MAX_CHARS};
 
@@ -18,6 +19,28 @@ pub struct Tag {
     pub key: String,
     pub value: String,
     pub severity: String,
+}
+
+/// A packet on its way to storage, with what detection said about it.
+pub struct Pending {
+    pub packet: Packet,
+    pub tags: Vec<Tag>,
+    /// Python `rule_hits`: the ruleset matches, stored as `rule_hits_json`.
+    pub rule_hits: Vec<Json>,
+    /// Keep `payload_hex` and `raw_packet` (an alert, with raw retention on).
+    pub raw: bool,
+}
+
+impl Pending {
+    pub fn plain(packet: Packet) -> Pending {
+        let tags = base_tags(&packet);
+        Pending {
+            packet,
+            tags,
+            rule_hits: Vec::new(),
+            raw: false,
+        }
+    }
 }
 
 /// Python `_build_packet_tags` without rule or monitor hits.
@@ -45,6 +68,52 @@ pub fn base_tags(packet: &Packet) -> Vec<Tag> {
     }
     if packet.dst_port != 0 {
         tags.push(tag("dst_port", packet.dst_port.to_string()));
+    }
+    tags
+}
+
+/// Python `_build_packet_tags`: the base tags, then one `rule` tag per
+/// ruleset match and `monitor`/`monitor_id`/`detail` per monitor hit.
+pub fn detection_tags(packet: &Packet, rule_hits: &[Json], hits: &[Hit]) -> Vec<Tag> {
+    let mut tags = base_tags(packet);
+    let push = |tags: &mut Vec<Tag>, key: &str, value: &str, severity: &str| {
+        let value = value.trim();
+        if !value.is_empty() {
+            tags.push(Tag {
+                key: key.into(),
+                value: value.into(),
+                severity: severity.into(),
+            });
+        }
+    };
+    for m in rule_hits {
+        let text = |k: &str| m.get(k).and_then(Json::as_str).unwrap_or("").to_string();
+        let label = [text("label"), text("tag"), text("rule_name")]
+            .into_iter()
+            .find(|v| !v.is_empty())
+            .unwrap_or_default();
+        let severity = Some(text("severity")).filter(|s| !s.is_empty());
+        push(
+            &mut tags,
+            "rule",
+            &label,
+            severity.as_deref().unwrap_or("info"),
+        );
+    }
+    for hit in hits {
+        let severity = if hit.severity.is_empty() {
+            "info"
+        } else {
+            hit.severity.as_str()
+        };
+        let label = [&hit.label, &hit.tag, &hit.monitor_name]
+            .into_iter()
+            .find(|v| !v.is_empty())
+            .map(String::as_str)
+            .unwrap_or("");
+        push(&mut tags, "monitor", label, severity);
+        push(&mut tags, "monitor_id", &hit.monitor_id, severity);
+        push(&mut tags, "detail", &hit.detail, severity);
     }
     tags
 }
@@ -179,12 +248,19 @@ pub fn row_json(row: &Row) -> Json {
 }
 
 /// Stores one packet (Python `register_packet`) and returns its row.
-pub fn register_packet(
-    store: &Store,
-    session_id: i64,
-    packet: &Packet,
-    tags: &[Tag],
-) -> Result<Json, DbError> {
+pub fn register_packet(store: &Store, session_id: i64, item: &Pending) -> Result<Json, DbError> {
+    let (packet, tags) = (&item.packet, item.tags.as_slice());
+    let payload_hex = if item.raw {
+        packet.payload_hex.as_str()
+    } else {
+        ""
+    };
+    let raw_packet = if item.raw && !packet.raw_packet.is_empty() {
+        Value::Blob(packet.raw_packet.clone())
+    } else {
+        Value::Null
+    };
+    let rule_hits = Json::Array(item.rule_hits.clone()).dump();
     let now = utc_now();
     let payload_text = clean(&packet.payload_text);
     let summary = clean(&packet.summary);
@@ -228,7 +304,7 @@ pub fn register_packet(
                   http_path, http_host, details_json, tags_json, rule_hits_json, raw_packet,
                   created_at, updated_at)
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                         ?, '', ?, ?, ?, ?, ?, ?, ?, ?, '[]', NULL, ?, ?)",
+                         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 &params![
                     session_id,
                     flow_key.as_str(),
@@ -256,6 +332,7 @@ pub fn register_packet(
                     packet.arp_opcode,
                     summary.as_str(),
                     payload_text.as_str(),
+                    payload_hex,
                     banner.as_str(),
                     domain.as_str(),
                     packet.domain_source.trim(),
@@ -264,6 +341,8 @@ pub fn register_packet(
                     http_host.as_str(),
                     packet.details_json().dump(),
                     tags_text.as_str(),
+                    rule_hits.as_str(),
+                    raw_packet,
                     now.as_str(),
                     now.as_str()
                 ],
@@ -356,9 +435,11 @@ pub fn register_packet(
         }
         db.execute(
             "UPDATE sessions SET packets_seen = packets_seen + 1, bytes_seen = bytes_seen + ?,
-               progress = MIN(100.0, progress + 0.25), updated_at = ? WHERE id = ?",
+               rules_seen = rules_seen + ?, progress = MIN(100.0, progress + 0.25), updated_at = ?
+             WHERE id = ?",
             &params![
                 if packet.length != 0 { packet.length } else { packet.payload_len },
+                item.rule_hits.len() as i64,
                 now.as_str(),
                 session_id
             ],
@@ -373,12 +454,12 @@ pub fn register_packet(
 pub fn register_packets(
     store: &Store,
     session_id: i64,
-    items: &[(Packet, Vec<Tag>)],
+    items: &[Pending],
 ) -> Result<Vec<Result<Json, DbError>>, DbError> {
     store.db().transaction(|_db| -> Result<_, DbError> {
         Ok(items
             .iter()
-            .map(|(packet, tags)| register_packet(store, session_id, packet, tags))
+            .map(|item| register_packet(store, session_id, item))
             .collect())
     })
 }
@@ -517,8 +598,8 @@ mod tests {
             .parse(&frame, LinkType::Ethernet, "eth0", "now")
             .unwrap();
         let session = open_session(&store, "eth0").unwrap();
-        let tags = base_tags(&packet);
-        let row = register_packet(&store, session, &packet, &tags).unwrap();
+        let item = Pending::plain(packet.clone());
+        let row = register_packet(&store, session, &item).unwrap();
         assert_eq!(row.get("proto").and_then(Json::as_str), Some("http"));
         assert_eq!(
             row.get("http_host").and_then(Json::as_str),
@@ -535,7 +616,7 @@ mod tests {
         );
         record_intel(&store, &packet).unwrap();
         // Second packet of the same flow.
-        register_packet(&store, session, &packet, &tags).unwrap();
+        register_packet(&store, session, &item).unwrap();
         assert_eq!(count(&store, "packets"), 2);
         assert_eq!(count(&store, "flows"), 1);
         assert_eq!(count(&store, "tags"), 10);
@@ -579,10 +660,9 @@ mod tests {
             )
             .unwrap();
         assert_eq!(service_port(&packet), 53);
-        let items = vec![
-            (packet.clone(), base_tags(&packet)),
-            (packet.clone(), vec![]),
-        ];
+        let mut bare = Pending::plain(packet.clone());
+        bare.tags.clear();
+        let items = vec![Pending::plain(packet.clone()), bare];
         let out = register_packets(&store, 0, &items).unwrap();
         assert!(out.iter().all(Result::is_ok));
         assert_eq!(count(&store, "packets"), 2);
@@ -594,5 +674,75 @@ mod tests {
             .unwrap();
         assert_eq!(d.get("port").and_then(Value::as_i64), Some(53));
         assert_eq!(d.get("source").and_then(Value::as_str), Some("dns"));
+    }
+
+    #[test]
+    fn alerts_keep_raw_bytes_rule_hits_and_detection_tags() {
+        let store = Store::memory();
+        let decoder = Decoder::new(Default::default());
+        let packet = decoder
+            .parse(
+                &tcp_frame(51000, 4444, 0x18, b"hello"),
+                LinkType::Ethernet,
+                "eth0",
+                "now",
+            )
+            .unwrap();
+        let rule_hits = vec![obj! {
+            "rule_id" => "r1", "rule_name" => "Rule one", "tag" => "r1",
+            "label" => "", "severity" => "high",
+        }];
+        let hits = vec![Hit {
+            monitor_id: "m1".into(),
+            monitor_name: "Monitor".into(),
+            tag: "m1".into(),
+            label: "Label".into(),
+            severity: "critical".into(),
+            detail: "10 ports".into(),
+        }];
+        let tags = detection_tags(&packet, &rule_hits, &hits);
+        let extra: Vec<(&str, &str, &str)> = tags[5..]
+            .iter()
+            .map(|t| (t.key.as_str(), t.value.as_str(), t.severity.as_str()))
+            .collect();
+        assert_eq!(
+            extra,
+            [
+                ("rule", "r1", "high"),
+                ("monitor", "Label", "critical"),
+                ("monitor_id", "m1", "critical"),
+                ("detail", "10 ports", "critical"),
+            ]
+        );
+        let session = open_session(&store, "eth0").unwrap();
+        let alert = Pending {
+            packet: packet.clone(),
+            tags,
+            rule_hits,
+            raw: true,
+        };
+        let row = register_packet(&store, session, &alert).unwrap();
+        assert_eq!(
+            row.get("payload_hex").and_then(Json::as_str),
+            Some(packet.payload_hex.as_str())
+        );
+        assert!(!packet.payload_hex.is_empty());
+        let hits_json = row.get("rule_hits_json").and_then(Json::as_str).unwrap();
+        assert!(hits_json.contains("\"rule_id\":\"r1\""), "{hits_json}");
+        let stored = store
+            .db()
+            .fetchone("SELECT length(raw_packet) AS n FROM packets", &[])
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            stored.get("n").and_then(Value::as_i64),
+            Some(packet.raw_packet.len() as i64)
+        );
+        let s = store
+            .db()
+            .fetchone("SELECT rules_seen FROM sessions", &[])
+            .unwrap()
+            .unwrap();
+        assert_eq!(s.get("rules_seen").and_then(Value::as_i64), Some(1));
     }
 }

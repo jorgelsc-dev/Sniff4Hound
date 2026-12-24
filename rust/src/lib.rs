@@ -4,12 +4,16 @@
 //! SQLite schema, so the Vue console and an existing database keep working;
 //! see `docs/rust-migration.md` for progress.
 
+pub mod ahocorasick;
+pub mod alerts;
+pub mod anomaly;
 pub mod api;
 pub mod appdecode;
 pub mod auth;
 pub mod capture;
 pub mod config;
 pub mod decode;
+pub mod detect;
 pub mod domains;
 pub mod error;
 pub mod facets;
@@ -20,10 +24,12 @@ pub mod listings;
 pub mod lists;
 pub mod local;
 pub mod macvendor;
+pub mod monitors;
 pub mod netutil;
 pub mod packets;
 pub mod realtime;
 pub mod retention;
+pub mod rules;
 pub mod runtime;
 pub mod settings;
 pub mod sniffer;

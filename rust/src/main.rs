@@ -46,9 +46,45 @@ const MENU: [(&str, &str); 6] = [
     ("help", "Ayuda y comandos"),
 ];
 
+/// Python `seed_default_monitors`: the built-in catalog and rulesets,
+/// a no-op once this binary's catalog is in the database.
+fn seed_catalog(store: &sniff4hound::store::Store) {
+    let started = std::time::Instant::now();
+    match sniff4hound::monitors::seed(store) {
+        Ok(r) if r.skipped => {}
+        Ok(r) => eprintln!(
+            "[sniff4hound] catálogo integrado: {} nuevos, {} actualizados, {} retirados, {} reglas ({} ms)",
+            r.inserted,
+            r.updated,
+            r.pruned,
+            r.rulesets,
+            started.elapsed().as_millis()
+        ),
+        Err(err) => eprintln!("[sniff4hound] no se pudo sembrar el catálogo de monitores: {err}"),
+    }
+    release_freed_memory();
+}
+
+/// Parsing the bundled catalog peaks at a few hundred MB; glibc keeps that
+/// heap after it is freed unless asked to hand it back.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn release_freed_memory() {
+    extern "C" {
+        fn malloc_trim(pad: usize) -> i32;
+    }
+    // SAFETY: glibc's malloc_trim only returns free heap pages to the OS.
+    unsafe {
+        malloc_trim(0);
+    }
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+fn release_freed_memory() {}
+
 fn serve(config: Config) -> Result<(), String> {
     let code = prepare_security_code(&config)?;
     let store = open_store(&config)?;
+    seed_catalog(&store);
     let stop = Arc::new(AtomicBool::new(false));
     let sweeper = retention::spawn_sweeper(
         store.clone(),

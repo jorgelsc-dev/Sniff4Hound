@@ -236,7 +236,7 @@ fn packet_filter(f: &Filter) -> Where {
     w
 }
 
-fn rows(store: &Store, sql: &str, params: &[Value]) -> Result<Vec<Json>, DbError> {
+pub(crate) fn rows(store: &Store, sql: &str, params: &[Value]) -> Result<Vec<Json>, DbError> {
     Ok(store
         .db()
         .fetchall(sql, params)?
@@ -266,7 +266,7 @@ fn placeholders(n: usize) -> String {
 }
 
 /// Operator benign/malign review, kept in `tags` (key `review_label`).
-fn attach_review_labels(store: &Store, rows: &mut [Json]) -> Result<(), DbError> {
+pub(crate) fn attach_review_labels(store: &Store, rows: &mut [Json]) -> Result<(), DbError> {
     let ids: Vec<Value> = rows
         .iter()
         .filter_map(|r| r.get("id").and_then(Json::as_i64))
@@ -296,7 +296,7 @@ fn attach_review_labels(store: &Store, rows: &mut [Json]) -> Result<(), DbError>
 }
 
 /// The stable flow id beside each row that names a flow.
-fn attach_flow_ids(store: &Store, rows: &mut [Json]) -> Result<(), DbError> {
+pub(crate) fn attach_flow_ids(store: &Store, rows: &mut [Json]) -> Result<(), DbError> {
     let mut keys: Vec<String> = rows
         .iter()
         .map(|r| str_of(r, "flow_key").to_string())
@@ -328,9 +328,10 @@ fn attach_flow_ids(store: &Store, rows: &mut [Json]) -> Result<(), DbError> {
     Ok(())
 }
 
-/// Raw bytes are never retained by this runtime: listings carry no hex.
-fn scrub_packet(row: &mut Json) {
-    if row.get("payload_hex").is_some() {
+/// Python `_sanitize_packet_forensic_fields`: with raw retention off,
+/// rows stored while it was on show no hex either.
+pub(crate) fn scrub_packet(row: &mut Json, raw_retention: bool) {
+    if !raw_retention && row.get("payload_hex").is_some() {
         row.set("payload_hex", "");
     }
 }
@@ -342,7 +343,8 @@ pub fn list_packets(store: &Store, f: &Filter) -> Result<Vec<Json>, DbError> {
         w.sql()
     );
     let mut out = rows(store, &sql, &w.with(page(f)))?;
-    out.iter_mut().for_each(scrub_packet);
+    let raw = crate::monitors::raw_retention_enabled(store)?;
+    out.iter_mut().for_each(|row| scrub_packet(row, raw));
     attach_review_labels(store, &mut out)?;
     attach_flow_ids(store, &mut out)?;
     Ok(out)
@@ -395,12 +397,13 @@ pub fn list_payloads(store: &Store, f: &Filter) -> Result<Vec<Json>, DbError> {
         w.sql()
     );
     let mut out = rows(store, &sql, &w.with(page(f)))?;
+    let raw = crate::monitors::raw_retention_enabled(store)?;
     for row in out.iter_mut() {
         if let Some(plain) = row.get("response_plain").and_then(Json::as_str) {
             let clean = redact_sensitive_text(&normalize_text(plain, PAYLOAD_TEXT_MAX_CHARS));
             row.set("response_plain", clean);
         }
-        scrub_packet(row);
+        scrub_packet(row, raw);
     }
     attach_flow_ids(store, &mut out)?;
     Ok(out)
