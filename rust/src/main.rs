@@ -114,8 +114,10 @@ fn serve(config: Config) -> Result<(), String> {
         tls_store::ca_files(&config.tls_dir()).cert.display()
     );
     if config.require_auth && config.security_code.is_none() {
-        sniff4hound::log_info!(
-            "código de seguridad en {}",
+        // Only on stderr: the file log is readable through /api/logs/tail,
+        // and the code's location has no place there.
+        eprintln!(
+            "[sniff4hound] código de seguridad en {}",
             config.security_code_path().display()
         );
     }

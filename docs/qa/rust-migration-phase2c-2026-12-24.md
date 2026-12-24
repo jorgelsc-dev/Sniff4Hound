@@ -117,3 +117,17 @@ PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/440
 Status: ready for review
 Validation (when fixed): cargo test --lib export — csv_is_rfc4180_and_formula_safe ok
 ```
+
+```text
+Title: [low] CodeQL rust/cleartext-logging: la ruta del código de seguridad llegaba al log de archivo
+Owner: Claude (fase 2c)
+Severity: low — solo la ruta del archivo, no el código; pero el log de archivo se lee por /api/logs/tail
+Evidence:
+- CodeQL alerta 25 en el PR 440: rust/src/logs.rs:387, origen `config.security_code_path().display()` en rust/src/main.rs `serve`
+Acceptance criteria:
+- ese mensaje solo va a stderr, como antes de la fase 2c; CodeQL no abre alertas nuevas en logs.rs (hecho)
+- seguimiento del dueño: las alertas 21, 22 y 24 de main.rs (ruta en stderr, salida de `sniff4hound code` y errores de la CLI) son por diseño; descartarlas con su motivo en code scanning
+PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/440
+Status: ready for review
+Validation (when fixed): gh pr checks 440 — CodeQL
+```
