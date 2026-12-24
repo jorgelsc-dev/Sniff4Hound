@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Instalador y accesos:
+  - `install.sh` ya no instala el escritorio en servidores Debian, porque `graphical.target` dejó de contar como interfaz gráfica.
+  - Deja un acceso directo de confianza en el escritorio del usuario (`--no-shortcut` lo evita) y `--uninstall` lo quita.
+  - El paquete de escritorio trae iconos de 16 a 512 px y la acción "Iniciar solo en la bandeja".
+  - El runtime recuerda si la captura estaba activa y la reanuda tras `apt upgrade` o un reinicio.
 - El runtime Rust rechaza con 403 `bad_origin` los cambios (POST/PUT/PATCH/DELETE) enviados desde otro origen, como hacía Python, y `/realtime/stream` deja de enviar `Access-Control-Allow-Origin: *` y rechaza otros orígenes.
 - Fase 3a de la migración a Rust: captura y tiempo real. El runtime captura con sockets `AF_PACKET` por interfaz (con reapertura si el enlace cae, modo promiscuo y sin su propio tráfico) y decodifica Ethernet/VLAN/LLC/SNAP, IPv4/IPv6 con cabeceras de extensión, ARP, STP, TCP, UDP, SCTP, ICMP, IGMP, GRE, ESP y AH. Además extrae DNS, la línea HTTP con su Host y el SNI de TLS. Una caché acotada alimenta los jobs del pipeline, que aplican la whitelist, los ámbitos y las exclusiones y guardan paquetes, flujos, tags, payloads y los catálogos de dominios y rutas. Se portan `/api/runtime/`, `/api/pipeline/reset`, `/api/ws/ticket`, `/realtime/stream` (SSE) y `/api/realtime/command`. La limpieza total emite `data_clear_progress`. La ruta HTTP también se redacta (`?password=` → `[REDACTED]`). Sin detección todavía (fase 4), con `persist_mode=alerts` solo se guardan los paquetes silenciados.
 - Fase 2b de la migración a Rust: ciclo de vida de los datos. Política de retención (`/api/data/retention`) con un barrido periódico propio que respeta la ventana más larga de las alertas high/critical, los topes por tabla y la retención del historial. Limpieza por ámbito (`/api/data/clear/`, también la base de eventos del honeypot), `/api/data/compact/`, `/api/history/clear` con confirmación, y conversión automática al arrancar de las bases `auto_vacuum=NONE`. Ajustes de captura: `/api/limits` (y `/reset`), `/api/pipeline/config` y `/api/detection/exclusions`, con la validación de Python y sus mismas claves en `runtime_config`.

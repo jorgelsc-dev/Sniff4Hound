@@ -1,9 +1,20 @@
 [Desktop Entry]
 Type=Application
+Version=1.5
 Name=Sniff4Hound
+GenericName=Monitor de red
 Comment=Consola de Sniff4Hound (captura y análisis de red)
 Exec=sniff4hound-desktop %U
+TryExec=sniff4hound-desktop
 Icon=sniff4hound
 Terminal=false
-Categories=Network;Security;
+Categories=Network;Monitor;Security;
+Keywords=sniffer;network;red;packets;paquetes;honeypot;security;seguridad;
+StartupNotify=true
 StartupWMClass=Sniff4Hound
+SingleMainWindow=true
+Actions=tray;
+
+[Desktop Action tray]
+Name=Iniciar solo en la bandeja
+Exec=sniff4hound-desktop --tray

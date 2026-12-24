@@ -170,8 +170,9 @@ Owner: @jorgelsc-dev
 Severity: low — se probó en el `lo` de un namespace de usuario; falta la unit real con `AmbientCapabilities=CAP_NET_RAW` en una interfaz Ethernet o Wi-Fi, con modo promiscuo
 Evidence:
 - sin sudo en la máquina de desarrollo; ver «Validación ejecutada»
+- 2026-12-24, avance (docs/qa/install-e2e-2026-12-24.md): instalado con `install.sh` en contenedores Debian 13 y Ubuntu 24.04 con systemd. La unit real arranca con `CapEff`/`CapAmb` = NET_RAW, NET_ADMIN, NET_BIND_SERVICE. Captura en `lo` bajo la unit con `capture_state: running`, 168 paquetes guardados y 0 `errors`. Falta una interfaz física con modo promiscuo.
 Acceptance criteria:
 - en una VM, `sudo apt install sniff4hound`, `POST /api/runtime/ {"action":"start"}`: `capture_state` es `running` en todas las interfaces y sin `errors`
-PR/commit: N/A — se hace junto con la prueba de `install.sh` en VM
-Status: new
+PR/commit: N/A — falta la prueba en una interfaz física
+Status: in progress
 ```

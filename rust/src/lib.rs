@@ -89,14 +89,44 @@ impl Services {
         &self.state.hub
     }
 
-    /// Starts the focused engine when `SNIFF4HOUND_CAPTURE_AUTO_START` is on.
+    /// Starts the focused engine when `SNIFF4HOUND_CAPTURE_AUTO_START` is
+    /// on, and resumes capture if it was running when the service last
+    /// stopped, so `apt upgrade` or a reboot does not leave the sensor idle.
+    /// If a selected interface is not up yet, it waits for it (up to
+    /// [`RESUME_WAIT`]) instead of capturing on every interface; any
+    /// operator action meanwhile cancels the wait.
     pub fn auto_start(&self) {
-        let runtime = &self.state.runtime;
-        if runtime.auto_start() {
-            if let Err(err) = runtime.start(None) {
-                eprintln!("[sniff4hound] arranque automático: {err:?}");
-            }
+        let runtime = Arc::clone(&self.state.runtime);
+        let generation = runtime.operator_generation();
+        if !matches!(
+            runtime.try_auto_start(generation),
+            runtime::AutoStart::Waiting(_)
+        ) {
+            return;
         }
+        std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + RESUME_WAIT;
+            loop {
+                for _ in 0..50 {
+                    if runtime.is_shutting_down() {
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+                match runtime.try_auto_start(generation) {
+                    runtime::AutoStart::Waiting(missing)
+                        if std::time::Instant::now() >= deadline =>
+                    {
+                        eprintln!(
+                            "[sniff4hound] no se inicia la captura: {missing}; elige las interfaces en la consola"
+                        );
+                        return;
+                    }
+                    runtime::AutoStart::Waiting(_) => {}
+                    _ => return,
+                }
+            }
+        });
     }
 
     /// Stops capture and ends every realtime stream.
@@ -105,6 +135,9 @@ impl Services {
         self.state.runtime.shutdown();
     }
 }
+
+/// How long an automatic start waits for a selected interface to appear.
+pub const RESUME_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// Mode from `SNIFF4HOUND_RUNTIME_MODE` (or `SNIFF4HOUND_MODE`).
 fn configured_mode() -> String {

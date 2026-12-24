@@ -9,6 +9,7 @@
 # Options:
 #   --channel stable|next   APT suite (default: stable)
 #   --desktop | --no-desktop  force/skip the desktop shell (default: auto)
+#   --no-shortcut           no launcher on the user's desktop
 #   --no-install            only configure the repository
 #   --uninstall             remove the packages and the repository
 #   -y | --yes              do not ask before installing
@@ -25,14 +26,72 @@ say() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[!]\033[0m %s\n' "$*" >&2; }
 die() { printf '\033[1;31m[x]\033[0m %s\n' "$*" >&2; exit 1; }
 
+# A machine has a graphical desktop when it has a display manager or a
+# desktop session to log into. `graphical.target` is not a sign: Debian makes
+# it the default target on servers too.
 machine_has_gui() {
-  if command -v systemctl >/dev/null 2>&1 && [ "$(systemctl get-default 2>/dev/null)" = "graphical.target" ]; then
+  [ -e /etc/systemd/system/display-manager.service ] && return 0
+  for sessions in /usr/share/xsessions /usr/share/wayland-sessions; do
+    for entry in "$sessions"/*.desktop; do
+      [ -e "$entry" ] && return 0
+    done
+  done
+  if command -v loginctl >/dev/null 2>&1; then
+    for session in $(loginctl list-sessions --no-legend 2>/dev/null | awk '{print $1}'); do
+      case "$(loginctl show-session "$session" -p Type --value 2>/dev/null)" in
+        x11|wayland|mir) return 0 ;;
+      esac
+    done
+  fi
+  [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]
+}
+
+# The user's desktop folder (Escritorio, Desktop…), or nothing.
+user_desktop_dir() {
+  home="$(getent passwd "$1" | cut -d: -f6)"
+  [ -n "$home" ] && [ -d "$home" ] || return 0
+  dir=""
+  if command -v xdg-user-dir >/dev/null 2>&1; then
+    dir="$(runuser -u "$1" -- xdg-user-dir DESKTOP 2>/dev/null || true)"
+  fi
+  if [ -z "$dir" ] || [ "$dir" = "$home" ] || [ ! -d "$dir" ]; then
+    dir=""
+    for candidate in Desktop Escritorio; do
+      [ -d "$home/$candidate" ] && { dir="$home/$candidate"; break; }
+    done
+  fi
+  printf '%s' "$dir"
+}
+
+SHORTCUT_NAME="sniff4hound.desktop"
+
+# Puts the launcher on the user's desktop, marked trusted so GNOME and
+# Nautilus run it without asking. The folder belongs to the user, so every
+# step there runs as the user: root never follows a link the user planted.
+add_desktop_shortcut() {
+  [ -f /usr/share/applications/$SHORTCUT_NAME ] || return 0
+  dir="$(user_desktop_dir "$1")"
+  [ -n "$dir" ] || return 0
+  target="$dir/$SHORTCUT_NAME"
+  if ! runuser -u "$1" -- install -T -m 0755 /usr/share/applications/$SHORTCUT_NAME "$target" 2>/dev/null; then
+    warn "No se pudo crear el acceso directo en $dir"
     return 0
   fi
-  for candidate in Xorg Xwayland gnome-shell plasmashell xfce4-session; do
-    command -v "$candidate" >/dev/null 2>&1 && return 0
-  done
-  [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]
+  if command -v gio >/dev/null 2>&1; then
+    runuser -u "$1" -- gio set "$target" metadata::trusted true >/dev/null 2>&1 || true
+  fi
+  say "Acceso directo creado en $target"
+}
+
+remove_desktop_shortcut() {
+  dir="$(user_desktop_dir "$1")"
+  [ -n "$dir" ] || return 0
+  target="$dir/$SHORTCUT_NAME"
+  # Only the launcher this script placed (it runs sniff4hound-desktop), and
+  # only with the user's own permissions.
+  if runuser -u "$1" -- grep -q '^Exec=sniff4hound-desktop' "$target" 2>/dev/null; then
+    runuser -u "$1" -- rm -f -- "$target" || true
+  fi
 }
 
 operator_user() {
@@ -64,6 +123,8 @@ check_fingerprint() {
 
 uninstall() {
   say "Eliminando paquetes de Sniff4Hound"
+  user="$(operator_user || true)"
+  [ -z "$user" ] || remove_desktop_shortcut "$user"
   apt-get remove -y sniff4hound-desktop sniff4hound || true
   rm -f "$SOURCES" "$KEYRING" /etc/apt/sources.list.d/sniff4hound.list
   apt-get update -qq || true
@@ -73,6 +134,7 @@ uninstall() {
 main() {
   channel="stable"
   desktop="auto"
+  shortcut=1
   install_packages=1
   assume_yes=0
   while [ $# -gt 0 ]; do
@@ -81,10 +143,11 @@ main() {
       --channel=*) channel="${1#*=}" ;;
       --desktop) desktop="yes" ;;
       --no-desktop) desktop="no" ;;
+      --no-shortcut) shortcut=0 ;;
       --no-install) install_packages=0 ;;
       --uninstall) [ "$(id -u)" -eq 0 ] || die "Ejecuta como root: sudo sh install.sh --uninstall"; uninstall; return 0 ;;
       -y|--yes) assume_yes=1 ;;
-      -h|--help) sed -n '2,17p' "$0" 2>/dev/null || true; return 0 ;;
+      -h|--help) sed -n '2,18p' "$0" 2>/dev/null || true; return 0 ;;
       *) die "Opción desconocida: $1" ;;
     esac
     shift
@@ -145,10 +208,17 @@ EOF
       warn "$user añadido al grupo sniff4hound: cierra sesión y vuelve a entrar para usar el escritorio."
     fi
   fi
+  if [ -n "$user" ] && [ "$shortcut" -eq 1 ]; then
+    add_desktop_shortcut "$user"
+  fi
 
   port="$(sed -n 's/^SNIFF4HOUND_PORT=//p' /etc/default/sniff4hound 2>/dev/null | head -1)"
   say "Sniff4Hound instalado."
-  echo "    Consola:        https://127.0.0.1:${port:-45678}/"
+  if [ -f /usr/share/applications/$SHORTCUT_NAME ]; then
+    echo "    Abrir:          menú de aplicaciones → Sniff4Hound (o el icono de la bandeja)"
+  fi
+  echo "    Consola web:    https://127.0.0.1:${port:-45678}/"
+  echo "    Código acceso:  sudo cat /var/lib/sniff4hound/security-code"
   echo "    CA local:       /var/lib/sniff4hound/tls/ca.pem"
   echo "    Servicio:       systemctl status sniff4hound"
   echo "    Actualizar:     sudo apt update && sudo apt upgrade"
