@@ -5,6 +5,7 @@
 //! see `docs/rust-migration.md` for progress.
 
 pub mod api;
+pub mod appdecode;
 pub mod auth;
 pub mod capture;
 pub mod config;
