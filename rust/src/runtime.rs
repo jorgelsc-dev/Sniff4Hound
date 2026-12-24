@@ -5,6 +5,7 @@
 //! The honeypot engine is not ported yet: it reports itself stopped and
 //! refuses to start with `501 not_implemented`.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -81,6 +82,11 @@ pub struct Runtime {
     mode: Mutex<&'static str>,
     interface_update: Mutex<Option<Json>>,
     lock: Mutex<()>,
+    /// The stored interface selection when it could not be applied at
+    /// start (an interface not up yet). Automatic starts wait for it
+    /// instead of capturing on every interface.
+    pending_interfaces: Mutex<Option<Vec<String>>>,
+    shutting_down: AtomicBool,
 }
 
 fn guard<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -98,10 +104,9 @@ impl Runtime {
         let mode = normalize_mode(mode);
         let _ = store.set_config("runtime_mode", mode);
         let stored = read_stored_interfaces(&store);
-        if sniffer.set_interfaces(&stored).is_err() {
-            let _ = store.set_config("sniffer_interfaces", "[]");
-            let _ = store.set_config("sniffer_interface", "");
-        }
+        // A selection that names a missing interface is kept as stored and
+        // left pending, never widened to "every interface".
+        let pending = sniffer.set_interfaces(&stored).is_err().then_some(stored);
         let verify = std::env::var("SNIFF4HOUND_INTERFACE_VERIFY_SECONDS")
             .ok()
             .and_then(|v| v.trim().parse::<f64>().ok())
@@ -116,6 +121,8 @@ impl Runtime {
             mode: Mutex::new(mode),
             interface_update: Mutex::new(None),
             lock: Mutex::new(()),
+            pending_interfaces: Mutex::new(pending),
+            shutting_down: AtomicBool::new(false),
         }
     }
 
@@ -175,6 +182,9 @@ impl Runtime {
         if name == "honeypot" {
             return Err(not_ported());
         }
+        if self.shutting_down.load(Ordering::SeqCst) {
+            return Ok(());
+        }
         self.sniffer.start();
         self.remember_capture(true);
         Ok(())
@@ -193,6 +203,23 @@ impl Runtime {
         let _ = self
             .store
             .set_config(CAPTURE_RESUME_KEY, if on { "1" } else { "0" });
+    }
+
+    /// Applies the stored interface selection that was missing at start.
+    /// `Err` names the interfaces still missing; nothing is widened.
+    pub fn restore_interfaces(&self) -> Result<(), String> {
+        let _g = guard(&self.lock);
+        let mut pending = guard(&self.pending_interfaces);
+        let Some(names) = pending.as_ref() else {
+            return Ok(());
+        };
+        self.sniffer.set_interfaces(names)?;
+        *pending = None;
+        Ok(())
+    }
+
+    pub fn is_shutting_down(&self) -> bool {
+        self.shutting_down.load(Ordering::SeqCst)
     }
 
     /// Whether capture was on when the service last stopped.
@@ -337,6 +364,8 @@ impl Runtime {
         let previous = self.sniffer.selected_interfaces();
         let was_running = self.sniffer.is_running();
         self.sniffer.set_interfaces(&selected).map_err(invalid)?;
+        // The operator chose again: the stored selection no longer waits.
+        *guard(&self.pending_interfaces) = None;
         let changed = selected != previous;
         let list = |v: &[String]| Json::Array(v.iter().map(|s| Json::from(s.as_str())).collect());
         if was_running && changed {
@@ -390,6 +419,7 @@ impl Runtime {
     /// Stops every engine (server shutdown). The operator's choice
     /// (`capture_resume`) is kept for the next start.
     pub fn shutdown(&self) {
+        self.shutting_down.store(true, Ordering::SeqCst);
         let _g = guard(&self.lock);
         self.sniffer.stop();
     }
@@ -473,6 +503,31 @@ mod tests {
         rt.stop(None);
         assert!(!rt.resume_requested());
         assert_eq!(store.config(CAPTURE_RESUME_KEY, "").unwrap(), "0");
+    }
+
+    #[test]
+    fn missing_interface_is_never_widened() {
+        let store = Store::memory();
+        store
+            .set_config("sniffer_interfaces", "[\"wlan7\"]")
+            .unwrap();
+        store.set_config(CAPTURE_RESUME_KEY, "1").unwrap();
+        let rt = runtime(&store);
+        // Not applied, not replaced by [] in the store, and still pending.
+        assert!(rt.sniffer().selected_interfaces().is_empty());
+        assert_eq!(
+            store.config("sniffer_interfaces", "").unwrap(),
+            "[\"wlan7\"]"
+        );
+        let err = rt.restore_interfaces().unwrap_err();
+        assert!(err.contains("wlan7"), "{err}");
+        // An explicit choice by the operator clears the wait.
+        rt.set_sniffer_interfaces(Some(&Json::from("lo"))).unwrap();
+        assert!(rt.restore_interfaces().is_ok());
+        // After shutdown, nothing starts.
+        rt.shutdown();
+        rt.start(None).unwrap();
+        assert!(!rt.sniffer().is_running());
     }
 
     #[test]

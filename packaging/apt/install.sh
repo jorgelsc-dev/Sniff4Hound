@@ -65,14 +65,18 @@ user_desktop_dir() {
 
 SHORTCUT_NAME="sniff4hound.desktop"
 
-# Puts the launcher on the user's desktop, owned by the user and marked
-# trusted so GNOME and Nautilus run it without asking.
+# Puts the launcher on the user's desktop, marked trusted so GNOME and
+# Nautilus run it without asking. The folder belongs to the user, so every
+# step there runs as the user: root never follows a link the user planted.
 add_desktop_shortcut() {
   [ -f /usr/share/applications/$SHORTCUT_NAME ] || return 0
   dir="$(user_desktop_dir "$1")"
   [ -n "$dir" ] || return 0
   target="$dir/$SHORTCUT_NAME"
-  install -m 0755 -o "$1" -g "$(id -gn "$1")" /usr/share/applications/$SHORTCUT_NAME "$target"
+  if ! runuser -u "$1" -- install -T -m 0755 /usr/share/applications/$SHORTCUT_NAME "$target" 2>/dev/null; then
+    warn "No se pudo crear el acceso directo en $dir"
+    return 0
+  fi
   if command -v gio >/dev/null 2>&1; then
     runuser -u "$1" -- gio set "$target" metadata::trusted true >/dev/null 2>&1 || true
   fi
@@ -83,9 +87,10 @@ remove_desktop_shortcut() {
   dir="$(user_desktop_dir "$1")"
   [ -n "$dir" ] || return 0
   target="$dir/$SHORTCUT_NAME"
-  # Only the launcher this script placed: it runs sniff4hound-desktop.
-  if [ -f "$target" ] && grep -q '^Exec=sniff4hound-desktop' "$target"; then
-    rm -f "$target"
+  # Only the launcher this script placed (it runs sniff4hound-desktop), and
+  # only with the user's own permissions.
+  if runuser -u "$1" -- grep -q '^Exec=sniff4hound-desktop' "$target" 2>/dev/null; then
+    runuser -u "$1" -- rm -f -- "$target" || true
   fi
 }
 

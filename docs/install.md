@@ -49,7 +49,7 @@ sudo apt update && sudo apt upgrade
 ```
 
 El paquete reinicia el servicio con el binario nuevo. Si la captura estaba
-activa, se reanuda sola. Si la habías detenido, sigue detenida. Tus datos en
+activa, se reanuda sola, en las mismas interfaces (si alguna aún no existe, espera hasta 2 minutos y nunca amplía a todas). Si la habías detenido, sigue detenida. El código de acceso se renueva en cada arranque: el escritorio lo vuelve a leer solo, y en un navegador hay que volver a introducirlo. Tus datos en
 `/var/lib/sniff4hound` (CA local y bases de datos) se conservan.
 
 ## Canales
