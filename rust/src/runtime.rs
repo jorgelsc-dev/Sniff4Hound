@@ -5,7 +5,7 @@
 //! The honeypot engine is not ported yet: it reports itself stopped and
 //! refuses to start with `501 not_implemented`.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -87,6 +87,19 @@ pub struct Runtime {
     /// instead of capturing on every interface.
     pending_interfaces: Mutex<Option<Vec<String>>>,
     shutting_down: AtomicBool,
+    /// Bumped by every operator action on the engines or interfaces; an
+    /// automatic start that began before one is cancelled.
+    operator_actions: AtomicU64,
+}
+
+/// Outcome of one automatic start attempt.
+#[derive(Debug, PartialEq, Eq)]
+pub enum AutoStart {
+    Started,
+    /// A selected interface is missing; try again later.
+    Waiting(String),
+    /// Nothing to start, the operator acted meanwhile, or shutting down.
+    Cancelled,
 }
 
 fn guard<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -123,6 +136,7 @@ impl Runtime {
             lock: Mutex::new(()),
             pending_interfaces: Mutex::new(pending),
             shutting_down: AtomicBool::new(false),
+            operator_actions: AtomicU64::new(0),
         }
     }
 
@@ -152,10 +166,14 @@ impl Runtime {
             running.push("sniffer");
             count += 1;
         }
+        let pending = guard(&self.pending_interfaces).clone();
         obj! {
             "mode" => mode,
             "supported_modes" => arr!["sniffer", "honeypot"],
             "auto_start" => self.auto_start,
+            "pending_interfaces" => pending.map_or(Json::Null, |names| {
+                Json::Array(names.into_iter().map(Json::from).collect())
+            }),
             "active" => if mode == "honeypot" { honeypot.clone() } else { sniffer.clone() },
             "sniffer" => sniffer,
             "honeypot" => honeypot,
@@ -185,6 +203,13 @@ impl Runtime {
         if self.shutting_down.load(Ordering::SeqCst) {
             return Ok(());
         }
+        // Fail closed: a stored selection that cannot be applied is never
+        // read as "every interface".
+        self.apply_pending().map_err(|missing| {
+            invalid(format!(
+                "Interfaz elegida no disponible ({missing}); elige las interfaces antes de iniciar"
+            ))
+        })?;
         self.sniffer.start();
         self.remember_capture(true);
         Ok(())
@@ -205,10 +230,9 @@ impl Runtime {
             .set_config(CAPTURE_RESUME_KEY, if on { "1" } else { "0" });
     }
 
-    /// Applies the stored interface selection that was missing at start.
-    /// `Err` names the interfaces still missing; nothing is widened.
-    pub fn restore_interfaces(&self) -> Result<(), String> {
-        let _g = guard(&self.lock);
+    /// Applies the stored selection that was missing at start (caller holds
+    /// `self.lock`). `Err` names what is still missing; nothing is widened.
+    fn apply_pending(&self) -> Result<(), String> {
         let mut pending = guard(&self.pending_interfaces);
         let Some(names) = pending.as_ref() else {
             return Ok(());
@@ -216,6 +240,47 @@ impl Runtime {
         self.sniffer.set_interfaces(names)?;
         *pending = None;
         Ok(())
+    }
+
+    fn operator_acted(&self) {
+        self.operator_actions.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Token for [`Runtime::try_auto_start`]: taken before the first
+    /// attempt, it goes stale as soon as the operator acts.
+    pub fn operator_generation(&self) -> u64 {
+        self.operator_actions.load(Ordering::SeqCst)
+    }
+
+    /// One automatic start (`SNIFF4HOUND_CAPTURE_AUTO_START`, or resuming
+    /// the capture the operator left on). The checks, the interface restore
+    /// and the start happen under one lock, so a stop, a new selection or a
+    /// shutdown in between always wins.
+    pub fn try_auto_start(&self, generation: u64) -> AutoStart {
+        let _g = guard(&self.lock);
+        if self.shutting_down.load(Ordering::SeqCst) || self.operator_generation() != generation {
+            return AutoStart::Cancelled;
+        }
+        let engines = if self.auto_start {
+            vec![self.mode()]
+        } else if self.resume_requested() {
+            vec!["sniffer"]
+        } else {
+            return AutoStart::Cancelled;
+        };
+        if let Err(missing) = self.apply_pending() {
+            return AutoStart::Waiting(missing);
+        }
+        if !self.auto_start {
+            eprintln!("[sniff4hound] reanudando la captura que estaba activa");
+        }
+        for name in engines {
+            if let Err(err) = self.start_engine(name) {
+                eprintln!("[sniff4hound] arranque automático: {err:?}");
+            }
+        }
+        self.finish();
+        AutoStart::Started
     }
 
     pub fn is_shutting_down(&self) -> bool {
@@ -256,6 +321,7 @@ impl Runtime {
 
     pub fn start(&self, engine: Option<&Json>) -> Result<Json, ApiError> {
         let _g = guard(&self.lock);
+        self.operator_acted();
         for name in self.resolve_engines(engine) {
             self.start_engine(name)?;
         }
@@ -264,6 +330,7 @@ impl Runtime {
 
     pub fn stop(&self, engine: Option<&Json>) -> Json {
         let _g = guard(&self.lock);
+        self.operator_acted();
         for name in self.resolve_engines(engine) {
             self.stop_engine(name);
         }
@@ -273,6 +340,7 @@ impl Runtime {
     /// Brings the running set to exactly `wanted` (engine → should run).
     pub fn set_engines(&self, wanted: &[(&'static str, bool)]) -> Result<Json, ApiError> {
         let _g = guard(&self.lock);
+        self.operator_acted();
         for (name, should_run) in wanted {
             let running = *name == "sniffer" && self.sniffer.is_running();
             if *should_run && !running {
@@ -286,6 +354,7 @@ impl Runtime {
 
     pub fn set_mode(&self, mode: &str) -> Result<Json, ApiError> {
         let _g = guard(&self.lock);
+        self.operator_acted();
         let mode = normalize_mode(mode);
         *guard(&self.mode) = mode;
         let _ = self.store.set_config("runtime_mode", mode);
@@ -360,6 +429,7 @@ impl Runtime {
     /// when the sniffer is running.
     pub fn set_sniffer_interfaces(&self, raw: Option<&Json>) -> Result<Json, ApiError> {
         let _g = guard(&self.lock);
+        self.operator_acted();
         let selected = interface_selection(raw);
         let previous = self.sniffer.selected_interfaces();
         let was_running = self.sniffer.is_running();
@@ -513,19 +583,35 @@ mod tests {
             .unwrap();
         store.set_config(CAPTURE_RESUME_KEY, "1").unwrap();
         let rt = runtime(&store);
-        // Not applied, not replaced by [] in the store, and still pending.
+        // Not applied, not replaced by [] in the store, and shown as pending.
         assert!(rt.sniffer().selected_interfaces().is_empty());
         assert_eq!(
             store.config("sniffer_interfaces", "").unwrap(),
             "[\"wlan7\"]"
         );
-        let err = rt.restore_interfaces().unwrap_err();
-        assert!(err.contains("wlan7"), "{err}");
-        // An explicit choice by the operator clears the wait.
+        let pending = rt.snapshot().get("pending_interfaces").cloned();
+        assert_eq!(pending, Some(Json::Array(vec![Json::from("wlan7")])));
+        // The automatic start waits; a manual start fails closed.
+        let generation = rt.operator_generation();
+        assert!(
+            matches!(rt.try_auto_start(generation), AutoStart::Waiting(m) if m.contains("wlan7"))
+        );
+        assert!(rt.start(None).is_err());
+        assert!(!rt.sniffer().is_running());
+        // That manual start was an operator action: the old attempt is void.
+        assert_eq!(rt.try_auto_start(generation), AutoStart::Cancelled);
+        // An explicit choice clears the wait.
         rt.set_sniffer_interfaces(Some(&Json::from("lo"))).unwrap();
-        assert!(rt.restore_interfaces().is_ok());
-        // After shutdown, nothing starts.
+        assert_eq!(rt.snapshot().get("pending_interfaces"), Some(&Json::Null));
+        // A stop during the wait cancels the resume, and shutdown blocks all.
+        let generation = rt.operator_generation();
+        rt.stop(None);
+        assert_eq!(rt.try_auto_start(generation), AutoStart::Cancelled);
         rt.shutdown();
+        assert_eq!(
+            rt.try_auto_start(rt.operator_generation()),
+            AutoStart::Cancelled
+        );
         rt.start(None).unwrap();
         assert!(!rt.sniffer().is_running());
     }
