@@ -16,8 +16,10 @@
 //! last minute (a flood) and those silent for a day are dropped, at most
 //! once a second, and the saturation is reported; older bindings stay, so
 //! flooding spoofed addresses cannot wipe the gateway's before a real
-//! spoof. A broadcast or zero MAC claimed for a known address is reported,
-//! not learned, and alert cooldowns are per claimed MAC.
+//! spoof; a slower flood loses its newest unconfirmed claims instead. A
+//! broadcast or zero MAC claimed for a known address is reported, not
+//! learned. Alert cooldowns are per claimed MAC, within a budget of three
+//! alerts per address and cooldown.
 //!
 //! The ARP spoof check reads the MAC the ARP body claims
 //! (`arp_sender_mac`), which is what a cache learns, and looks at requests
@@ -181,6 +183,8 @@ struct Binding {
 /// A binding claimed once within this long is what a flood of spoofed
 /// addresses looks like: when the table is full, those go first.
 const ARP_FLOOD_AGE: Duration = Duration::from_secs(60);
+/// Distinct-MAC alerts one address may raise per cooldown.
+const ARP_ALERTS_PER_ADDRESS: u32 = 3;
 /// A binding not heard from for this long has left the network.
 const ARP_STALE_AGE: Duration = Duration::from_secs(24 * 3600);
 
@@ -190,6 +194,9 @@ struct State {
     arp_alerts: HashMap<String, Instant>,
     arp_saturated: u64,
     arp_pruned: Option<Instant>,
+    /// Per address: when its alert budget window started, and how much of
+    /// it is used.
+    arp_budgets: HashMap<String, (Instant, u32)>,
     icmp: Windows<()>,
     scan: HashMap<String, ScanSource>,
     syn: Windows<()>,
@@ -274,8 +281,12 @@ impl State {
         if !sentinel {
             binding.mac = mac.clone();
         }
-        // The cooldown is per claimed MAC, so one claim cannot silence another.
-        if !self.arp_cooled(&format!("{ip}|{mac}"), now, cooldown) {
+        // The cooldown is per claimed MAC, so one claim cannot silence
+        // another, within a budget per address so rotating MACs cannot turn
+        // one address into an alert per packet.
+        if !self.arp_budget(&ip, now, cooldown)
+            || !self.arp_cooled(&format!("{ip}|{mac}"), now, cooldown)
+        {
             return None;
         }
         Some(format!("{ip} now claimed by {mac}, previously {known}"))
@@ -298,7 +309,43 @@ impl State {
             let flood = b.seen <= 1 && now.duration_since(b.first) < ARP_FLOOD_AGE;
             !flood && now.duration_since(b.last) < ARP_STALE_AGE
         });
+        if self.arp_bindings.len() >= MAX_KEYS {
+            // A slow flood outlives ARP_FLOOD_AGE: drop the newest unconfirmed
+            // claims down to 90%, so the quiet hosts seen long ago stay.
+            let mut unconfirmed: Vec<(Instant, String)> = self
+                .arp_bindings
+                .iter()
+                .filter(|(_, b)| b.seen <= 1)
+                .map(|(ip, b)| (b.first, ip.clone()))
+                .collect();
+            unconfirmed.sort_unstable_by_key(|(first, _)| std::cmp::Reverse(*first));
+            let excess = self.arp_bindings.len() - MAX_KEYS * 9 / 10;
+            for (_, ip) in unconfirmed.into_iter().take(excess) {
+                self.arp_bindings.remove(&ip);
+            }
+        }
         before > self.arp_bindings.len()
+    }
+
+    /// At most [`ARP_ALERTS_PER_ADDRESS`] alerts per address per cooldown.
+    fn arp_budget(&mut self, ip: &str, now: Instant, cooldown: Duration) -> bool {
+        if self.arp_budgets.len() >= MAX_KEYS {
+            self.arp_budgets
+                .retain(|_, (start, _)| now.duration_since(*start) < cooldown);
+            if self.arp_budgets.len() >= MAX_KEYS {
+                self.arp_budgets.clear();
+            }
+        }
+        let (start, used) = self.arp_budgets.entry(ip.to_string()).or_insert((now, 0));
+        if now.duration_since(*start) >= cooldown {
+            *start = now;
+            *used = 0;
+        }
+        if *used >= ARP_ALERTS_PER_ADDRESS {
+            return false;
+        }
+        *used += 1;
+        true
     }
 
     /// ARP alert cooldown per key ("" is the saturation alert).
@@ -787,6 +834,61 @@ mod tests {
         // ...and does not silence a real change right after it.
         let real_change = eval(&arp(2, fake, other));
         assert_eq!(real_change.len(), 1, "{real_change:?}");
+    }
+
+    #[test]
+    fn rotating_macs_on_one_address_is_budgeted_and_slow_floods_lose_their_newest() {
+        let engine = AnomalyEngine::new(Settings::from_env());
+        let cat = catalog();
+        let now = Instant::now();
+        let target = [10, 0, 0, 5];
+        engine.evaluate_at(
+            &PacketView::new(&arp(2, [2, 0, 0, 0, 0, 1], target)),
+            &cat,
+            now,
+        );
+        let alerts: usize = (2..50u8)
+            .map(|n| {
+                engine
+                    .evaluate_at(
+                        &PacketView::new(&arp(2, [2, 0, 0, 0, 0, n], target)),
+                        &cat,
+                        now,
+                    )
+                    .len()
+            })
+            .sum();
+        assert_eq!(alerts as u32, ARP_ALERTS_PER_ADDRESS);
+
+        // A flood slower than ARP_FLOOD_AGE: the old quiet host stays, the
+        // newest one-off claims go.
+        let quiet = [10, 0, 0, 9];
+        let start = Instant::now();
+        engine.evaluate_at(
+            &PacketView::new(&arp(2, [2, 0, 0, 0, 0, 1], quiet)),
+            &cat,
+            start,
+        );
+        let flood = start + Duration::from_secs(120);
+        for i in 0..MAX_KEYS {
+            let ip = [10, 1 + (i >> 16) as u8, (i >> 8) as u8, i as u8];
+            engine.evaluate_at(
+                &PacketView::new(&arp(2, [2, 0, 0, 0, 0, 1], ip)),
+                &cat,
+                flood,
+            );
+        }
+        // Past ARP_FLOOD_AGE nothing is "recent": the fallback decides.
+        let late = flood + ARP_FLOOD_AGE + Duration::from_secs(5);
+        engine.evaluate_at(
+            &PacketView::new(&arp(2, [2, 0, 0, 0, 0, 1], [10, 9, 9, 9])),
+            &cat,
+            late,
+        );
+        let state = engine.state.lock().unwrap();
+        assert!(state.arp_bindings.contains_key("10.9.9.9"));
+        assert!(state.arp_bindings.contains_key("10.0.0.9"));
+        assert!(state.arp_bindings.len() < MAX_KEYS);
     }
 
     #[test]
