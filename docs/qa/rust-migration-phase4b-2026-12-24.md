@@ -122,7 +122,7 @@ Evidence:
 Acceptance criteria:
 - tras el seed el RSS vuelve a menos de 100 MB (hecho)
 - seguimiento: parsear el catálogo en streaming para bajar el pico
-PR/commit: PR de la fase 4b
+PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/439
 Status: ready for review
 Validation (when fixed): captura en namespace — VmRSS 75 MB tras el seed
 ```
@@ -136,7 +136,7 @@ Evidence:
 - captura en namespace: `builtin-port-scan` salta con 15 puertos
 Acceptance criteria:
 - los detectores usan `transport` y `dhcp_msg_type`, y saltan con puertos con nombre (hecho)
-PR/commit: PR de la fase 4b
+PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/439
 Status: ready for review
 Validation (when fixed): cargo test --lib anomaly — 3 passed
 ```
@@ -151,7 +151,7 @@ Evidence:
 - tests `disabled_or_absent_detectors_stay_quiet_and_state_is_bounded` y `one_source_cannot_grow_a_window` (10 000 SYN de una fuente: ventanas ≤ umbral, 1 puerto)
 Acceptance criteria:
 - el número de claves no pasa de MAX_KEYS y ninguna ventana pasa de su umbral (hecho)
-PR/commit: PR de la fase 4b
+PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/439
 Status: ready for review
 Validation (when fixed): cargo test --lib anomaly — 6 passed
 ```
@@ -166,7 +166,7 @@ Evidence:
 Acceptance criteria:
 - tras saturar la tabla, un cambio de MAC del gateway da alerta (hecho)
 - seguimiento: exponer `arp_saturated` en las métricas
-PR/commit: PR de la fase 4b
+PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/439
 Status: ready for review
 Validation (when fixed): cargo test --lib anomaly — 6 passed
 ```
@@ -181,7 +181,7 @@ Evidence:
 - la discrepancia Ethernet/ARP ya la registra el historial como evento `mac_mismatch`
 Acceptance criteria:
 - un cambio de la MAC reclamada en el cuerpo ARP da alerta (hecho)
-PR/commit: PR de la fase 4b
+PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/439
 Status: ready for review
 Validation (when fixed): cargo test --lib anomaly — 6 passed
 ```
@@ -196,7 +196,7 @@ Evidence:
 Acceptance criteria:
 - `GET /admin` desde el puerto 80 pasa por las firmas generadas (hecho)
 - riesgo restante: una carga que no es HTTP enviada desde el puerto 80 sigue tratándose como cuerpo de respuesta (solo para las firmas generadas; los monitores curados sí la ven). Cerrarlo pide estado de flujo (quién envió el SYN)
-PR/commit: PR de la fase 4b
+PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/439
 Status: ready for review
 Validation (when fixed): cargo test --lib rules — 7 passed
 ```
@@ -212,7 +212,7 @@ Evidence:
 Acceptance criteria:
 - un escaneo FIN/NULL/XMAS a un puerto con nombre da alerta (hecho)
 - seguimiento: Maimon y RST sweep sobre todos los puertos, con estado de flujo para no contar los cierres normales
-PR/commit: PR de la fase 4b
+PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/439
 Status: ready for review
 Validation (when fixed): cargo test --lib rules — 7 passed
 ```
@@ -250,7 +250,7 @@ Evidence:
 - test de integración: `row.get("raw_packet").is_none()`
 Acceptance criteria:
 - ningún listado lleva `raw_packet` (hecho)
-PR/commit: PR de la fase 4b
+PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/439
 Status: ready for review
 Validation (when fixed): cargo test --test api monitors_rulesets — 1 passed
 ```
