@@ -108,10 +108,11 @@ Title: [medium] El CSV solo neutralizaba fórmulas al principio de la celda
 Owner: Claude (fase 2c)
 Severity: medium — paridad con Python; un valor capturado como `x;=1+1` en un banner o dominio se abre como fórmula en una hoja que separa por `;` (o por tabulador), aunque la celda vaya entre comillas para el lector con `,`
 Evidence:
-- revisión de seguridad del commit 21d16c8: rust/src/export.rs `cell` / `quote`
+- revisiones de seguridad de los commits 21d16c8 y 3b748da: rust/src/export.rs `cell` / `guard_after_separators`
 - Python `export.py` `_csv_cell` solo miraba el primer carácter tras los blancos
 Acceptance criteria:
-- un `'` precede a `= + - @` cuando siguen a `,`, `;`, tabulador, `|` o salto de línea, tras blancos opcionales; el resto del valor no cambia (hecho)
+- un `'` va justo tras `,`, `;`, tabulador, `|` o salto de línea cuando le sigue `= + - @`, saltando blancos, caracteres de control y comillas (`x;"=1+1`, `x;""=1+1`); al principio de la celda se saltan también las comillas (`"=1`); el resto del valor no cambia (hecho)
+- releído con `csv` de Python con `,`, `;`, tabulador y `|` como separador, ninguna celda ni línea empieza por fórmula (hecho)
 PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/440
 Status: ready for review
 Validation (when fixed): cargo test --lib export — csv_is_rfc4180_and_formula_safe ok

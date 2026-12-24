@@ -411,9 +411,7 @@ fn cell(value: Option<&Json>) -> String {
         None | Some(Json::Null) => String::new(),
         Some(Json::Bool(b)) => if *b { "True" } else { "False" }.into(),
         Some(Json::Str(s)) => {
-            let formula = s
-                .trim_start_matches([' ', '\t', '\r', '\n'])
-                .starts_with(['=', '+', '-', '@']);
+            let formula = s.trim_start_matches(skippable).starts_with(FORMULA);
             let inner = guard_after_separators(s);
             if formula || s.starts_with(['\t', '\r', '\n']) {
                 format!("'{inner}")
@@ -425,26 +423,46 @@ fn cell(value: Option<&Json>) -> String {
     }
 }
 
+const FORMULA: [char; 4] = ['=', '+', '-', '@'];
+
+/// What a reader may drop before a cell's first character: blanks, control
+/// characters and the quote that opens a quoted field.
+fn skippable(ch: char) -> bool {
+    ch == '"' || ch.is_whitespace() || ch.is_control()
+}
+
 /// A spreadsheet that splits on `;` or tab (the default in many locales),
 /// or a reader that ignores quotes, starts a new cell after a separator or
 /// line break inside the value; a formula there would run. Python only
-/// guarded the start of the value: here a `'` also goes before a formula
-/// character that follows one of those, after optional blanks.
+/// guarded the start of the value: here a `'` also goes right after one of
+/// those when a formula character follows, past blanks and quotes, so the
+/// apostrophe is the first character of that cell.
 fn guard_after_separators(text: &str) -> String {
     const SEPARATORS: [char; 6] = [',', ';', '\t', '|', '\r', '\n'];
     let mut out = String::with_capacity(text.len());
     let mut after_separator = false;
+    let mut pending = String::new();
     for ch in text.chars() {
-        if after_separator && matches!(ch, '=' | '+' | '-' | '@') {
-            out.push('\'');
-            after_separator = false;
-        } else if SEPARATORS.contains(&ch) {
+        if SEPARATORS.contains(&ch) {
+            out.push_str(&pending);
+            pending.clear();
+            out.push(ch);
             after_separator = true;
-        } else if ch != ' ' {
-            after_separator = false;
+            continue;
         }
+        if after_separator && skippable(ch) {
+            pending.push(ch);
+            continue;
+        }
+        if after_separator && FORMULA.contains(&ch) {
+            out.push('\'');
+        }
+        out.push_str(&pending);
+        pending.clear();
         out.push(ch);
+        after_separator = false;
     }
+    out.push_str(&pending);
     out
 }
 
@@ -521,13 +539,15 @@ mod tests {
             obj! { "a" => " -1", "b" => "\tlead" },
             obj! { "a" => "x;=1+1", "b" => "y\t @SUM(1)", "c" => "a, -b|+c", "d" => "z\n=x" },
             obj! { "a" => "a-b;c=d", "b" => "1;2" },
+            obj! { "a" => "x;\"=1+1;", "b" => "x;\"\"=1+1", "c" => "\"=1", "d" => "q;\u{a0}-1" },
         ];
         assert_eq!(
             rows_to_csv(&fields, &rows),
             concat!(
                 "a,b,c,d\r\n'=SUM(A1),\"x,\"\"y\"\"\nz\",True,42\r\n' -1,'\tlead,,\r\n",
-                "x;'=1+1,y\t '@SUM(1),\"a, '-b|'+c\",\"z\n'=x\"\r\n",
-                "a-b;c=d,1;2,,\r\n"
+                "x;'=1+1,y\t' @SUM(1),\"a,' -b|'+c\",\"z\n'=x\"\r\n",
+                "a-b;c=d,1;2,,\r\n",
+                "\"x;'\"\"=1+1;\",\"x;'\"\"\"\"=1+1\",\"'\"\"=1\",q;'\u{a0}-1\r\n"
             )
         );
     }
