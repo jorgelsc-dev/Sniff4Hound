@@ -43,7 +43,7 @@ sniff4hound.service (root, capacidades de red)      sniff4hound-desktop (operado
 | 3a | Captura `AF_PACKET` por interfaz (`capture.rs`), decodificación L2–L4 con DNS, línea HTTP + Host y SNI TLS (`decode.rs`), caché acotada y jobs de proceso con whitelist, ámbitos y exclusiones (`sniffer.rs`), persistencia de paquetes, flujos, tags, payloads y catálogos de dominios/rutas (`packets.rs`), `/api/runtime/`, `/api/pipeline/reset` y canal en tiempo real SSE con ticket (`realtime.rs`) | hecho |
 | 3b | Decoders de aplicación (`appdecode.rs`: TLS, SSH, HTTP, NTP, SMB, LDAP, LLDP… y DHCP, SNMP, Modbus, MQTT, NBNS, Syslog, TFTP, RADIUS, DNP3), facetas por protocolo (`facets.rs`), listados (`/ports/`, `/banners/`, `/tags/`, `/targets/`, `/api/domains/`, `/api/paths/`, `/api/intel/ips/`, `/api/protocols/snapshot/`) y feeds en tiempo real (`?feed=`, `subscribe_protocol_snapshot`). Quedan los feeds dashboard, analytics, map y soc; `/ws/` no se porta (la consola no usa WebSocket) | hecho |
 | 4a | Historial DNS/ARP (`history.rs`): recorder agregado que ve cada paquete antes de la detección, eventos ARP, fabricante IEEE (`macvendor.rs`) y dominio base por la PSL (`domains.rs`), y `/api/history/{dns,arp,arp/devices,arp/events}/` | hecho |
-| 4b | Detección: rulesets, catálogo de monitores, motor de anomalías, alertas y sus rutas | pendiente |
+| 4b | Detección: rulesets (`rules.rs`), catálogo integrado y su seed (`monitors.rs`), evaluación indexada con Aho-Corasick (`detect.rs`, `ahocorasick.rs`), los siete detectores de anomalías (`anomaly.rs`), alertas guardadas con sus tags y bytes crudos (`packets.rs`, `alerts.rs`) y `/api/monitors/*`, `/api/alerts/recent` y `/api/catalog/banner-rules/` | hecho |
 | 5 | Honeypot y listeners, stream móvil, mDNS, IA (`wsbuilder::llm`) | pendiente |
 | — | Retirada de Python (`sniff4hound/`, `tests/`) y del Electron antiguo (`desktop/`); la consola pasa a `web/` | hecho |
 | 6 | Paridad: publicar `v1.0.0` en `stable` | pendiente |
@@ -114,17 +114,23 @@ además un chroot sobre un tmpfs propio (ver
   así que adivinar durante el bloqueo no costaba nada.
 - **Las regex de listas se validan con `wsbuilder::regex`** (tiempo lineal,
   sin lookaround ni retroreferencias). El patrón exacto de dominio/ruta que se
-  guarda en `monitors` mantiene el lookaround de Python, para el motor de la
-  fase 4.
+  guarda en `monitors` mantiene el lookaround de Python; el motor de
+  detección lo reconoce como un literal con límites y lo busca sin regex.
 - **El barrido de retención corre en su propio hilo** cada
   `retention_interval_seconds`, también al arrancar y aunque no haya captura.
   En Python solo lo disparaba el hilo de captura. Aplica la ventana temporal
   (las alertas high/critical duran `retention_alert_days`), los topes de filas,
   la retención del historial DNS/ARP y una recuperación acotada de páginas.
-- **Sin detección todavía**: ningún paquete es alerta, así que con
-  `persist_mode=alerts` (por defecto) solo se guardan los silenciados, como en
-  Python; con `all` se guarda todo. Los bytes crudos y el hex solo se guardan
-  para alertas, por lo que hoy nunca.
+- **Detección como en Python**: con `persist_mode=alerts` (por defecto) se
+  guardan las alertas y los silenciados; con `all`, todo. El hex y
+  `raw_packet` solo se guardan en las alertas, y solo con la retención raw
+  activa. El catálogo integrado se siembra al arrancar y se salta cuando su
+  digest coincide. Se recompila en un hilo cuando cambia su sello, así que un
+  cambio tarda entre 5 y 10 s en aplicarse. Las regex usan `wsbuilder::regex`
+  (tiempo lineal); las 82 que este motor no admite, con retroreferencias o
+  repeticiones posesivas, nunca casan. Los detectores de anomalías miran
+  `transport`, no `proto`, y su estado está acotado. Detalle y tarjetas en
+  `docs/qa/rust-migration-phase4b-2026-12-24.md`.
 - **La búsqueda por fabricante del historial ARP no usa una función SQLite**:
   wsbuilder no puede registrarlas, así que los prefijos IEEE que casan se
   calculan en Rust y se pasan como arrays JSON, conservando la regla del

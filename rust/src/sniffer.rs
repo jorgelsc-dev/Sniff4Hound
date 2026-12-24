@@ -2,9 +2,11 @@
 //! thread per interface feeds a bounded packet cache, and a few processing
 //! jobs take packets off it, filter them and persist the ones that matter.
 //!
-//! Detection (monitors, rulesets, anomalies) is not ported yet, so no packet
-//! is an alert: with `persist_mode=alerts` (the default) only muted packets
-//! are stored, as in Python; `persist_mode=all` stores every packet.
+//! Every packet that is not muted goes through detection (rulesets, the
+//! monitor catalog and the anomaly detectors, see `detect`). With
+//! `persist_mode=alerts` (the default) alerts and muted packets are stored,
+//! as in Python; `persist_mode=all` stores every packet. Only alerts keep
+//! their raw bytes, and only with raw retention on.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::net::IpAddr;
@@ -19,11 +21,14 @@ use wsbuilder::{obj, Json};
 
 use crate::capture::{CaptureSocket, Options as CaptureOptions};
 use crate::decode::{frame_endpoints, Decoder, LinkType, Packet};
+use crate::detect::{Detector, Verdict};
 use crate::error::py_str;
 use crate::history::HistoryRecorder;
+use crate::monitors::{self, MonitorConfig};
 use crate::netutil::{self, Network};
-use crate::packets::{self, Tag};
+use crate::packets::{self, Pending};
 use crate::realtime::Hub;
+use crate::rules::PacketView;
 use crate::store::{self, utc_now, Store};
 
 const BATCH_MAX: usize = 64;
@@ -222,6 +227,8 @@ struct Filters {
     whitelist: Vec<WhitelistEntry>,
     scopes: Vec<String>,
     exclusions: Exclusions,
+    monitor: MonitorConfig,
+    raw_retention: bool,
 }
 
 fn strings(value: Option<&Json>) -> Vec<String> {
@@ -288,6 +295,12 @@ impl Filters {
             whitelist,
             scopes,
             exclusions,
+            monitor: monitors::monitor_config(store).unwrap_or(MonitorConfig {
+                filter_enabled: true,
+                min_severity: "info".into(),
+                suppress_generated_info: true,
+            }),
+            raw_retention: monitors::raw_retention_enabled(store).unwrap_or(false),
         }
     }
 
@@ -455,6 +468,7 @@ pub struct Sniffer {
     persist_all: AtomicBool,
     pipeline: Mutex<PipelineCounters>,
     filters: Mutex<Option<Arc<Filters>>>,
+    detector: Detector,
     last_stats: Mutex<Option<Instant>>,
     /// Frames of the console's own connections, never decoded.
     own_skipped: AtomicU64,
@@ -492,6 +506,7 @@ impl Sniffer {
     pub fn new(store: Store, hub: Arc<Hub>, options: SnifferOptions) -> Sniffer {
         Sniffer {
             history: Arc::new(HistoryRecorder::new(store.clone())),
+            detector: Detector::new(store.clone()),
             store,
             hub,
             decoder: Decoder::new(netutil::local_addresses()),
@@ -1016,7 +1031,7 @@ impl Sniffer {
     pub fn process(&self, batch: Vec<Packet>) {
         let filters = self.filters();
         let persist_all = self.persist_all.load(Ordering::SeqCst);
-        let mut keep: Vec<(Packet, Vec<Tag>)> = Vec::new();
+        let mut keep: Vec<Pending> = Vec::new();
         let processed = batch.len() as i64;
         for packet in batch {
             if filters.whitelisted(&packet) {
@@ -1028,6 +1043,13 @@ impl Sniffer {
             // detection, muting, exclusions or the decision to persist.
             self.history.observe(&packet);
             let muted = filters.scope_muted(&packet) || filters.excluded(&packet);
+            let verdict = if muted {
+                Verdict::default()
+            } else {
+                self.detector
+                    .inspect(&PacketView::new(&packet), &filters.monitor)
+            };
+            let alert = verdict.is_alert();
             {
                 let mut s = lock(&self.state);
                 if muted {
@@ -1035,12 +1057,20 @@ impl Sniffer {
                 } else {
                     s.evaluated += 1;
                 }
-                // No detection yet: nothing is an alert.
-                s.clean += 1;
+                if alert {
+                    s.alerts += 1;
+                } else {
+                    s.clean += 1;
+                }
             }
-            if muted || persist_all {
-                let tags = packets::base_tags(&packet);
-                keep.push((packet, tags));
+            if muted || alert || persist_all {
+                let tags = packets::detection_tags(&packet, &verdict.rule_hits, &verdict.hits);
+                keep.push(Pending {
+                    packet,
+                    tags,
+                    rule_hits: verdict.rule_hits,
+                    raw: alert && filters.raw_retention,
+                });
             } else {
                 self.touch(&packet, false);
             }
@@ -1050,7 +1080,7 @@ impl Sniffer {
             let session_id = *lock(&self.session_id);
             match packets::register_packets(&self.store, session_id, &keep) {
                 Ok(outcomes) => {
-                    for ((packet, _), outcome) in keep.iter().zip(outcomes) {
+                    for (Pending { packet, .. }, outcome) in keep.iter().zip(outcomes) {
                         match outcome {
                             Ok(row) => {
                                 persisted += 1;
@@ -1188,6 +1218,101 @@ mod tests {
         let metrics = s.snapshot().get("detection_metrics").unwrap().clone();
         assert_eq!(metrics.get("whitelisted").and_then(Json::as_i64), Some(1));
         assert_eq!(metrics.get("muted").and_then(Json::as_i64), Some(1));
+    }
+
+    #[test]
+    fn alerts_are_stored_with_their_hits_and_raw_bytes() {
+        let store = Store::memory();
+        crate::monitors::save_monitor(
+            &store,
+            &obj! {
+                "id" => "custom-evil",
+                "name" => "Evil marker",
+                "match" => obj! { "payload_contains" => wsbuilder::arr!["evilmarker"] },
+                "action" => obj! { "severity" => "high", "label" => "Evil" },
+            },
+        )
+        .unwrap();
+        crate::monitors::save_ruleset(
+            &store,
+            &obj! {
+                "id" => "rule-evil",
+                "name" => "Evil rule",
+                "match" => obj! { "payload_contains" => wsbuilder::arr!["evilmarker"] },
+                "action" => obj! { "severity" => "medium" },
+            },
+        )
+        .unwrap();
+        let s = sniffer(&store);
+        s.process(vec![
+            packet(&s, &tcp_frame(51000, 4444, 0x18, b"hello evilmarker here")),
+            packet(&s, &tcp_frame(51001, 4444, 0x18, b"nothing to see")),
+        ]);
+        assert_eq!(store.count("packets").unwrap(), 1);
+        let row = store
+            .db()
+            .fetchone(
+                "SELECT payload_hex, length(raw_packet) AS raw, rule_hits_json FROM packets",
+                &[],
+            )
+            .unwrap()
+            .unwrap();
+        assert!(!row
+            .get("payload_hex")
+            .and_then(Value::as_str)
+            .unwrap()
+            .is_empty());
+        assert!(row.get("raw").and_then(Value::as_i64).unwrap() > 0);
+        assert!(row
+            .get("rule_hits_json")
+            .and_then(Value::as_str)
+            .unwrap()
+            .contains("rule-evil"));
+        let (alerts, total) = crate::alerts::recent_alerts(&store, 10, 0, "", "").unwrap();
+        assert_eq!(total, 1);
+        assert_eq!(
+            alerts[0].get("monitor").and_then(Json::as_str),
+            Some("Evil")
+        );
+        assert_eq!(
+            alerts[0].get("monitor_id").and_then(Json::as_str),
+            Some("custom-evil")
+        );
+        assert_eq!(
+            alerts[0].get("severity").and_then(Json::as_str),
+            Some("high")
+        );
+        let metrics = s.snapshot().get("detection_metrics").unwrap().clone();
+        assert_eq!(metrics.get("alerts").and_then(Json::as_i64), Some(1));
+        assert_eq!(metrics.get("clean").and_then(Json::as_i64), Some(1));
+
+        // Raw retention off: the alert is stored without its bytes. Below the
+        // minimum severity, the same packet is clean and dropped.
+        store.set_config("raw_retention_enabled", "0").unwrap();
+        *lock(&s.filters) = None;
+        s.process(vec![packet(
+            &s,
+            &tcp_frame(51002, 4444, 0x18, b"evilmarker"),
+        )]);
+        let raw = store
+            .db()
+            .fetchone(
+                "SELECT payload_hex, raw_packet FROM packets ORDER BY id DESC",
+                &[],
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(raw.get("payload_hex").and_then(Value::as_str), Some(""));
+        assert_eq!(raw.get("raw_packet"), Some(&Value::Null));
+        store
+            .set_config("monitor_min_severity", "critical")
+            .unwrap();
+        *lock(&s.filters) = None;
+        s.process(vec![packet(
+            &s,
+            &tcp_frame(51003, 4444, 0x18, b"evilmarker"),
+        )]);
+        assert_eq!(store.count("packets").unwrap(), 2);
     }
 
     #[test]

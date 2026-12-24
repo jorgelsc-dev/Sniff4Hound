@@ -1,0 +1,4556 @@
+{
+ "NOISY_GENERATED_SIGNAL_LITERALS": [
+  "accept-encoding",
+  "accept-language",
+  "application/javascript",
+  "application/json",
+  "application/x-www-form-urlencoded",
+  "application/xml",
+  "cache-control",
+  "charset=utf-8",
+  "content-disposition: form-data; name=",
+  "content-encoding: gzip",
+  "content-length: 0",
+  "document.body.appendchild(",
+  "document.createelement(",
+  "gzip, deflate",
+  "gzip, deflate, br",
+  "http/1.1 200 ok",
+  "image/gif",
+  "image/jpeg",
+  "image/png",
+  "image/svg+xml",
+  "image/webp",
+  "keep-alive",
+  "m-search",
+  "m-search * http/1.1",
+  "mozilla/",
+  "mozilla/4.0",
+  "mozilla/5.0",
+  "multipart/form-data",
+  "no-cache",
+  "referer:",
+  "text/css",
+  "text/html",
+  "text/html; charset=utf-8",
+  "text/html; charset=utf-8\r\n",
+  "text/javascript",
+  "text/plain",
+  "text/xml",
+  "transfer-encoding: chunked",
+  "upgrade-insecure-requests",
+  "user-agent: mozilla",
+  "xmlhttprequest"
+ ],
+ "BUILTIN_MONITOR_QUALITY_OVERRIDES": {
+  "builtin-signal-trojan-activity-3b796520171e": {
+   "match": {
+    "exclude_protocols": [
+     "dns"
+    ]
+   }
+  },
+  "builtin-signal-trojan-activity-c384dd1cc253": {
+   "match": {
+    "exclude_protocols": [
+     "dns"
+    ]
+   }
+  },
+  "builtin-unknown-protocol": {
+   "severity": "low"
+  },
+  "builtin-unparseable-packet": {
+   "severity": "medium"
+  },
+  "builtin-llmnr": {
+   "severity": "low"
+  },
+  "builtin-nbns": {
+   "severity": "low"
+  },
+  "builtin-ssdp": {
+   "severity": "low"
+  },
+  "builtin-wsd": {
+   "severity": "low"
+  }
+ },
+ "DEFAULT_MONITORS": [
+  {
+   "id": "builtin-credentials",
+   "name": "Cleartext credentials",
+   "description": "Username/password fields sent in the clear (HTTP forms, plaintext protocols).",
+   "enabled": true,
+   "priority": 10,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "request_only": true,
+    "protocols": [
+     "tcp"
+    ],
+    "payload_regex": [
+     "pass(word|wd)?\\s*[:=]",
+     "user(name)?\\s*[:=]",
+     "\\blogin\\s*[:=]"
+    ]
+   },
+   "action": {
+    "tag": "credentials",
+    "label": "Cleartext credentials",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-admin-ports",
+   "name": "Sensitive admin ports",
+   "description": "Traffic on commonly abused administrative/remote-access ports.",
+   "enabled": true,
+   "priority": 20,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "ports": [
+     21,
+     23,
+     135,
+     139,
+     445,
+     3389,
+     5900
+    ]
+   },
+   "action": {
+    "tag": "admin-port",
+    "label": "Admin port",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-sqli",
+   "name": "SQL injection pattern",
+   "description": "Common SQL injection payload signatures seen in request traffic.",
+   "enabled": true,
+   "priority": 30,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "request_only": true,
+    "protocols": [
+     "tcp"
+    ],
+    "payload_regex": [
+     "union\\s+select",
+     "or\\s+1\\s*=\\s*1",
+     "drop\\s+table",
+     "'\\s*or\\s*'1'\\s*=\\s*'1"
+    ]
+   },
+   "action": {
+    "tag": "sqli",
+    "label": "SQL injection",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-xss",
+   "name": "XSS pattern",
+   "description": "Common cross-site scripting payload signatures seen in request traffic.",
+   "enabled": true,
+   "priority": 40,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "request_only": true,
+    "protocols": [
+     "tcp"
+    ],
+    "payload_regex": [
+     "<script",
+     "onerror\\s*=",
+     "javascript:"
+    ]
+   },
+   "action": {
+    "tag": "xss",
+    "label": "XSS attempt",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-icmp-oversized",
+   "name": "Oversized ICMP",
+   "description": "Unusually large ICMP/ICMPv6 payloads, a common tunneling/exfiltration signal.",
+   "enabled": true,
+   "priority": 50,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "icmp",
+     "icmpv6"
+    ],
+    "min_length": 512,
+    "icmp_types": [
+     0,
+     8,
+     128,
+     129
+    ]
+   },
+   "action": {
+    "tag": "icmp-oversized",
+    "label": "Oversized ICMP",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-l2-discovery",
+   "name": "L2/discovery traffic",
+   "description": "ARP resolution chatter, kept by default so host discovery (Radar/Map) stays populated.",
+   "enabled": true,
+   "priority": 60,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "eth_types": [
+     2054
+    ]
+   },
+   "action": {
+    "tag": "discovery",
+    "label": "L2 discovery",
+    "severity": "info"
+   }
+  },
+  {
+   "id": "builtin-dns-domains",
+   "name": "DNS domain lookups",
+   "description": "DNS traffic on port 53. Feeds the Domains catalog with queried domain names.",
+   "enabled": true,
+   "priority": 70,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "udp",
+     "tcp"
+    ],
+    "ports": [
+     53
+    ]
+   },
+   "action": {
+    "tag": "dns",
+    "label": "DNS lookup",
+    "severity": "info"
+   }
+  },
+  {
+   "id": "builtin-http-requests",
+   "name": "HTTP requests",
+   "description": "Plaintext HTTP requests. Feeds the Paths catalog with request methods/paths and the Domains catalog with Host headers.",
+   "enabled": true,
+   "priority": 80,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "payload_contains": [
+     "GET ",
+     "POST ",
+     "HEAD ",
+     "PUT ",
+     "DELETE ",
+     "HTTP/1."
+    ]
+   },
+   "action": {
+    "tag": "http-request",
+    "label": "HTTP request",
+    "severity": "info"
+   }
+  },
+  {
+   "id": "builtin-tls-sni",
+   "name": "TLS SNI / HTTPS domains",
+   "description": "TLS ClientHello handshakes. Feeds the Domains catalog with the requested server name (SNI).",
+   "enabled": true,
+   "priority": 90,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     443,
+     8443,
+     9443
+    ],
+    "payload_prefix_hex": [
+     "16"
+    ]
+   },
+   "action": {
+    "tag": "tls-sni",
+    "label": "TLS SNI",
+    "severity": "info"
+   }
+  },
+  {
+   "id": "builtin-insecure-telnet",
+   "name": "Telnet traffic",
+   "description": "Unencrypted remote-shell protocol. Credentials and session data travel in the clear.",
+   "enabled": false,
+   "priority": 100,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     23
+    ]
+   },
+   "action": {
+    "tag": "telnet",
+    "label": "Telnet",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-insecure-ftp",
+   "name": "FTP traffic",
+   "description": "Unencrypted file-transfer protocol. Credentials and commands travel in the clear.",
+   "enabled": false,
+   "priority": 110,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     21
+    ]
+   },
+   "action": {
+    "tag": "ftp",
+    "label": "FTP",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-insecure-snmp",
+   "name": "SNMP traffic",
+   "description": "SNMP agent/manager traffic. Community strings (often 'public'/'private') travel unauthenticated in v1/v2c.",
+   "enabled": false,
+   "priority": 120,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "udp"
+    ],
+    "ports": [
+     161,
+     162
+    ]
+   },
+   "action": {
+    "tag": "snmp",
+    "label": "SNMP",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-plaintext-payload",
+   "name": "Readable plaintext payload",
+   "description": "Payload decodes to a substantial run of human-readable application text. Discovery/control protocols are excluded so normal multicast chatter does not double-fire as plaintext.",
+   "enabled": true,
+   "priority": 125,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "min_payload_text_length": 32,
+    "exclude_protocols": [
+     "arp",
+     "rarp",
+     "stp",
+     "llc",
+     "llc-snap",
+     "cdp",
+     "lldp",
+     "eapol",
+     "igmp",
+     "icmp",
+     "icmpv6",
+     "mdns",
+     "llmnr",
+     "nbns",
+     "ssdp",
+     "dhcp",
+     "ntp",
+     "snmp",
+     "gre",
+     "esp",
+     "ah",
+     "tls",
+     "quic",
+     "dns"
+    ]
+   },
+   "action": {
+    "tag": "plaintext",
+    "label": "Readable plaintext",
+    "severity": "low"
+   }
+  },
+  {
+   "id": "builtin-http-basic-auth",
+   "name": "HTTP Basic Auth",
+   "description": "HTTP requests carrying a base64-encoded Basic Authorization header (credentials recoverable, not encrypted).",
+   "enabled": true,
+   "priority": 130,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "request_only": true,
+    "protocols": [
+     "tcp"
+    ],
+    "payload_regex": [
+     "authorization:\\s*basic\\s+[a-z0-9+/=]+"
+    ]
+   },
+   "action": {
+    "tag": "http-basic-auth",
+    "label": "HTTP Basic Auth",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-dns-long-subdomain",
+   "name": "DNS long/suspicious subdomain",
+   "description": "DNS query names with an unusually long label, a common signature of DNS tunneling or data exfiltration.",
+   "enabled": true,
+   "priority": 140,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "protocols": [
+     "udp",
+     "tcp"
+    ],
+    "ports": [
+     53
+    ],
+    "payload_regex": [
+     "\\b[a-z0-9][a-z0-9-]{39,}\\.[a-z0-9.-]+\\b"
+    ]
+   },
+   "action": {
+    "tag": "dns-long-subdomain",
+    "label": "Suspicious DNS subdomain",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-dns-hex-subdomain",
+   "name": "DNS hex-encoded subdomain",
+   "description": "Long hex-only DNS query label, a common signature of DNS tunneling/C2 beaconing implants that hex-encode exfiltrated data or commands.",
+   "enabled": true,
+   "priority": 141,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "protocols": [
+     "udp",
+     "tcp"
+    ],
+    "ports": [
+     53
+    ],
+    "payload_regex": [
+     "\\b[a-f0-9]{32,}\\.[a-z0-9.-]+\\b"
+    ]
+   },
+   "action": {
+    "tag": "dns-hex-subdomain",
+    "label": "Hex-encoded DNS subdomain",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-dns-query-flood",
+   "name": "DNS query flood",
+   "description": "Stateful: flags a source sending an unusually high rate of DNS queries within a short window — bulk lookups are a common DGA-malware-beaconing or misbehaving-host signature.",
+   "enabled": true,
+   "priority": 145,
+   "source": "builtin",
+   "mode": "stateful",
+   "match": {
+    "protocols": [
+     "udp",
+     "tcp"
+    ],
+    "ports": [
+     53
+    ]
+   },
+   "action": {
+    "tag": "dns-query-flood",
+    "label": "DNS query flood",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-arp-spoof",
+   "name": "ARP spoofing / MITM",
+   "description": "Stateful: flags an IP address whose ARP-announced MAC address changes, a classic ARP-spoofing/MITM signature.",
+   "enabled": true,
+   "priority": 15,
+   "source": "builtin",
+   "mode": "stateful",
+   "match": {
+    "eth_types": [
+     2054
+    ]
+   },
+   "action": {
+    "tag": "arp-spoof",
+    "label": "ARP spoofing suspected",
+    "severity": "critical"
+   }
+  },
+  {
+   "id": "builtin-icmp-flood",
+   "name": "ICMP flood",
+   "description": "Stateful: flags a source sending an unusually high rate of ICMP/ICMPv6 packets within a short window.",
+   "enabled": true,
+   "priority": 55,
+   "source": "builtin",
+   "mode": "stateful",
+   "match": {
+    "protocols": [
+     "icmp",
+     "icmpv6"
+    ]
+   },
+   "action": {
+    "tag": "icmp-flood",
+    "label": "ICMP flood",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-syn-flood",
+   "name": "TCP SYN flood",
+   "description": "Stateful: flags a source sending an unusually high rate of bare TCP SYN packets within a short window — the classic SYN-flood DoS signature.",
+   "enabled": true,
+   "priority": 6,
+   "source": "builtin",
+   "mode": "stateful",
+   "match": {
+    "protocols": [
+     "tcp"
+    ]
+   },
+   "action": {
+    "tag": "syn-flood",
+    "label": "TCP SYN flood",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-brute-force-login",
+   "name": "Login brute-force attempt",
+   "description": "Stateful: flags repeated connection attempts from the same source to a credential-bearing service (SSH/RDP/FTP/Telnet/DB) within a short window.",
+   "enabled": true,
+   "priority": 7,
+   "source": "builtin",
+   "mode": "stateful",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     21,
+     22,
+     23,
+     25,
+     110,
+     143,
+     993,
+     995,
+     1433,
+     3306,
+     3389,
+     5432,
+     5900
+    ]
+   },
+   "action": {
+    "tag": "brute-force-login",
+    "label": "Login brute-force attempt",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-modbus-write-command",
+   "name": "Modbus write command",
+   "description": "A Modbus write function code (write single/multiple coil or register, mask write, or a combined read/write) - the source is changing physical process state on an ICS device, the single highest-value signal a passive Modbus monitor can surface.",
+   "enabled": true,
+   "priority": 170,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "modbus"
+    ],
+    "payload_contains": [
+     "(write)"
+    ]
+   },
+   "action": {
+    "tag": "modbus-write-command",
+    "label": "Modbus write command",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-modbus-traffic-seen",
+   "name": "Modbus traffic seen",
+   "description": "Any Modbus/TCP traffic (port 502) - visibility into ICS activity on the network, not just writes.",
+   "enabled": false,
+   "priority": 171,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "modbus"
+    ],
+    "min_length": 1
+   },
+   "action": {
+    "tag": "modbus-traffic",
+    "label": "Modbus traffic",
+    "severity": "info"
+   }
+  },
+  {
+   "id": "builtin-dnp3-restart-command",
+   "name": "DNP3 cold/warm restart command",
+   "description": "A DNP3 outstation is being remotely cold- or warm-restarted (function codes 13/14) - rarely benign; a common DoS/disruption technique against ICS outstations.",
+   "enabled": true,
+   "priority": 172,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "dnp3"
+    ],
+    "payload_contains": [
+     "cold-restart",
+     "warm-restart"
+    ]
+   },
+   "action": {
+    "tag": "dnp3-restart-command",
+    "label": "DNP3 restart command",
+    "severity": "critical"
+   }
+  },
+  {
+   "id": "builtin-dnp3-unsolicited-response",
+   "name": "DNP3 unsolicited response",
+   "description": "A DNP3 outstation pushed data without being polled (function code 130) - normal in some deployments, but a burst from a device that never does this is a known DNP3 attack/DoS pattern.",
+   "enabled": true,
+   "priority": 173,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "dnp3"
+    ],
+    "payload_contains": [
+     "unsolicited-response"
+    ]
+   },
+   "action": {
+    "tag": "dnp3-unsolicited-response",
+    "label": "DNP3 unsolicited response",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-dnp3-traffic-seen",
+   "name": "DNP3 traffic seen",
+   "description": "Any DNP3 traffic (port 20000) - visibility into ICS activity on the network.",
+   "enabled": false,
+   "priority": 174,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "dnp3"
+    ],
+    "min_length": 1
+   },
+   "action": {
+    "tag": "dnp3-traffic",
+    "label": "DNP3 traffic",
+    "severity": "info"
+   }
+  },
+  {
+   "id": "builtin-dhcp-rogue-server",
+   "name": "DHCP rogue server",
+   "description": "Stateful: flags more than one distinct source IP handing out DHCP leases - a classic rogue/unauthorized DHCP server signature, visible on any local segment since DHCP is broadcast.",
+   "enabled": true,
+   "priority": 175,
+   "source": "builtin",
+   "mode": "stateful",
+   "match": {
+    "protocols": [
+     "dhcp"
+    ]
+   },
+   "action": {
+    "tag": "dhcp-rogue-server",
+    "label": "DHCP rogue server",
+    "severity": "critical"
+   }
+  },
+  {
+   "id": "builtin-snmp-weak-community",
+   "name": "SNMP default/weak community string",
+   "description": "SNMPv1/v2c community string sent in cleartext matches a well-known default ('public', 'private', 'community') - SNMP's entire access control for v1/v2c, exposed on the wire.",
+   "enabled": true,
+   "priority": 180,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "snmp"
+    ],
+    "payload_contains": [
+     "community='public'",
+     "community='private'",
+     "community='community'"
+    ]
+   },
+   "action": {
+    "tag": "snmp-weak-community",
+    "label": "SNMP weak community string",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-snmp-traffic-seen",
+   "name": "SNMP traffic seen",
+   "description": "Any SNMP traffic (ports 161/162) - visibility into device management activity on the network.",
+   "enabled": false,
+   "priority": 181,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "snmp"
+    ],
+    "min_length": 1
+   },
+   "action": {
+    "tag": "snmp-traffic",
+    "label": "SNMP traffic",
+    "severity": "info"
+   }
+  },
+  {
+   "id": "builtin-syslog-high-severity",
+   "name": "Syslog high-severity message",
+   "description": "A syslog message (port 514) at emergency/alert/critical severity - visibility into what devices on the network are actively reporting as broken.",
+   "enabled": true,
+   "priority": 182,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "syslog"
+    ],
+    "payload_contains": [
+     "severity=emergency",
+     "severity=alert",
+     "severity=critical"
+    ]
+   },
+   "action": {
+    "tag": "syslog-high-severity",
+    "label": "Syslog high-severity message",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-tftp-file-transfer",
+   "name": "TFTP file transfer",
+   "description": "A TFTP read/write request (port 69) - TFTP has no authentication or encryption; common for network-gear firmware/config transfer, also abused to plant tampered firmware.",
+   "enabled": false,
+   "priority": 183,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tftp"
+    ],
+    "payload_contains": [
+     "RRQ",
+     "WRQ"
+    ]
+   },
+   "action": {
+    "tag": "tftp-file-transfer",
+    "label": "TFTP file transfer",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-radius-traffic-seen",
+   "name": "RADIUS traffic seen",
+   "description": "Any RADIUS traffic (ports 1812/1813) - AAA/network-login activity visibility. Passwords in RADIUS are always hashed, so this is metadata-only (NAS IP, username), not credential exposure.",
+   "enabled": false,
+   "priority": 184,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "radius"
+    ],
+    "min_length": 1
+   },
+   "action": {
+    "tag": "radius-traffic",
+    "label": "RADIUS traffic",
+    "severity": "info"
+   }
+  },
+  {
+   "id": "builtin-mqtt-cleartext-credentials",
+   "name": "MQTT cleartext credentials",
+   "description": "An MQTT CONNECT packet (port 1883) carries a username/password - IoT brokers frequently ship without TLS, exposing device credentials on the wire.",
+   "enabled": true,
+   "priority": 185,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "mqtt"
+    ],
+    "payload_contains": [
+     "password=<present>"
+    ]
+   },
+   "action": {
+    "tag": "mqtt-cleartext-credentials",
+    "label": "MQTT cleartext credentials",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-mqtt-traffic-seen",
+   "name": "MQTT traffic seen",
+   "description": "Any MQTT traffic (port 1883) - visibility into IoT device activity on the network.",
+   "enabled": false,
+   "priority": 186,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "mqtt"
+    ],
+    "min_length": 1
+   },
+   "action": {
+    "tag": "mqtt-traffic",
+    "label": "MQTT traffic",
+    "severity": "info"
+   }
+  },
+  {
+   "id": "builtin-cve-2024-1709-screenconnect",
+   "name": "ConnectWise ScreenConnect auth bypass (CVE-2024-1709)",
+   "description": "Request targets /SetupWizard.aspx/ on what should be an already-configured instance - a .NET path-parsing quirk (CVE-2024-1709, CVSS 10) lets an attacker reach the setup wizard and create an admin account.",
+   "enabled": true,
+   "priority": 190,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "request_only": true,
+    "protocols": [
+     "tcp"
+    ],
+    "payload_regex": [
+     "/setupwizard\\.aspx/"
+    ]
+   },
+   "action": {
+    "tag": "cve-2024-1709-screenconnect",
+    "label": "ScreenConnect auth bypass (CVE-2024-1709)",
+    "severity": "critical"
+   }
+  },
+  {
+   "id": "builtin-cve-2024-21887-ivanti",
+   "name": "Ivanti Connect Secure path traversal (CVE-2023-46805 / CVE-2024-21887)",
+   "description": "The exact path-traversal payload observed in mass, nation-state exploitation of chained Ivanti Connect Secure/Policy Secure auth-bypass + command-injection zero-days.",
+   "enabled": true,
+   "priority": 191,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "request_only": true,
+    "protocols": [
+     "tcp"
+    ],
+    "payload_regex": [
+     "api/v1/totp/user-backup-code/\\.\\./"
+    ]
+   },
+   "action": {
+    "tag": "cve-2024-21887-ivanti",
+    "label": "Ivanti Connect Secure path traversal (CVE-2023-46805/CVE-2024-21887)",
+    "severity": "critical"
+   }
+  },
+  {
+   "id": "builtin-unknown-protocol",
+   "name": "Unknown protocol traffic",
+   "description": "A recognized Ethernet/IP structure carried a protocol number or EtherType this sniffer doesn't have a dedicated parser for (proto='unknown'). Not malformed - just unclassified.",
+   "enabled": false,
+   "priority": 195,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "unknown"
+    ],
+    "min_length": 1
+   },
+   "action": {
+    "tag": "unknown-protocol",
+    "label": "Unknown protocol traffic",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-unparseable-packet",
+   "name": "Unparseable packet",
+   "description": "A frame that either raised an exception while being parsed, or was too short/malformed to even attempt (proto='unparseable') - distinct from 'unknown protocol', which means a recognized structure with an unrecognized protocol number. Worth a look: malformed frames are a common fuzzing/exploit-attempt signature.",
+   "enabled": false,
+   "priority": 196,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "unparseable"
+    ],
+    "min_length": 1
+   },
+   "action": {
+    "tag": "unparseable-packet",
+    "label": "Unparseable packet",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-sensitive-credit-card",
+   "name": "Credit card number exposed",
+   "description": "Visa/MasterCard/Amex/Discover-shaped number sequence seen in cleartext traffic.",
+   "enabled": true,
+   "priority": 200,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "payload_regex": [
+     "\\b(?:4[0-9]{12}(?:[0-9]{3})?|5[1-5][0-9]{14}|3[47][0-9]{13}|6(?:011|5[0-9]{2})[0-9]{12})\\b"
+    ]
+   },
+   "action": {
+    "tag": "sensitive-credit-card",
+    "label": "Credit card exposed",
+    "severity": "critical"
+   }
+  },
+  {
+   "id": "builtin-sensitive-ssn",
+   "name": "US SSN exposed",
+   "description": "US Social Security Number-shaped sequence (###-##-####) seen in cleartext traffic.",
+   "enabled": true,
+   "priority": 201,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "payload_regex": [
+     "\\b\\d{3}-\\d{2}-\\d{4}\\b"
+    ]
+   },
+   "action": {
+    "tag": "sensitive-ssn",
+    "label": "SSN exposed",
+    "severity": "critical"
+   }
+  },
+  {
+   "id": "builtin-sensitive-private-key",
+   "name": "Private key material exposed",
+   "description": "PEM-encoded private key header (RSA/EC/DSA/OpenSSH/PGP) seen in cleartext traffic.",
+   "enabled": true,
+   "priority": 202,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "payload_regex": [
+     "-----BEGIN (RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----"
+    ]
+   },
+   "action": {
+    "tag": "sensitive-private-key",
+    "label": "Private key exposed",
+    "severity": "critical"
+   }
+  },
+  {
+   "id": "builtin-sensitive-aws-key",
+   "name": "AWS access key exposed",
+   "description": "AWS access key ID pattern (AKIA...) seen in cleartext traffic.",
+   "enabled": true,
+   "priority": 203,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "payload_regex": [
+     "\\bAKIA[0-9A-Z]{16}\\b"
+    ]
+   },
+   "action": {
+    "tag": "sensitive-aws-key",
+    "label": "AWS key exposed",
+    "severity": "critical"
+   }
+  },
+  {
+   "id": "builtin-sensitive-jwt",
+   "name": "JWT token exposed",
+   "description": "JSON Web Token (header.payload.signature) seen in cleartext traffic.",
+   "enabled": true,
+   "priority": 204,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "payload_regex": [
+     "\\beyj[a-z0-9_-]{10,}\\.eyj[a-z0-9_-]{10,}\\.[a-z0-9_-]{10,}\\b"
+    ]
+   },
+   "action": {
+    "tag": "sensitive-jwt",
+    "label": "JWT exposed",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-sensitive-api-token",
+   "name": "API token exposed",
+   "description": "GitHub or Slack API token pattern seen in cleartext traffic.",
+   "enabled": true,
+   "priority": 205,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "payload_regex": [
+     "\\b(gh[pousr]_[a-z0-9]{36}|xox[baprs]-[0-9a-z-]{10,})\\b"
+    ]
+   },
+   "action": {
+    "tag": "sensitive-api-token",
+    "label": "API token exposed",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-sensitive-db-connstring",
+   "name": "Database credentials in connection string",
+   "description": "MongoDB/Postgres/MySQL/Redis connection string with embedded username:password seen in cleartext traffic.",
+   "enabled": true,
+   "priority": 206,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "payload_regex": [
+     "\\b(mongodb|postgres(?:ql)?|mysql|redis)://[^:/\\s]+:[^@/\\s]+@"
+    ]
+   },
+   "action": {
+    "tag": "sensitive-db-connstring",
+    "label": "DB credentials exposed",
+    "severity": "critical"
+   }
+  },
+  {
+   "id": "builtin-sensitive-crypto-wallet",
+   "name": "Cryptocurrency wallet address exposed",
+   "description": "Bitcoin (legacy/bech32) or Ethereum wallet address seen in cleartext traffic — useful for spotting ransom demands or payout addresses.",
+   "enabled": true,
+   "priority": 207,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "payload_regex": [
+     "\\b(bc1[a-z0-9]{25,39}|[13][a-km-zA-HJ-NP-Z1-9]{25,34}|0x[a-f0-9]{40})\\b"
+    ]
+   },
+   "action": {
+    "tag": "sensitive-crypto-wallet",
+    "label": "Crypto wallet address exposed",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-sensitive-cloud-api-key",
+   "name": "Cloud provider API key exposed",
+   "description": "Google Cloud/Firebase (AIza...) or Stripe live secret key (sk_live_...) pattern seen in cleartext traffic.",
+   "enabled": true,
+   "priority": 208,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "payload_regex": [
+     "\\b(aiza[0-9a-z_-]{35}|sk_live_[0-9a-z]{16,})\\b"
+    ]
+   },
+   "action": {
+    "tag": "sensitive-cloud-api-key",
+    "label": "Cloud API key exposed",
+    "severity": "critical"
+   }
+  },
+  {
+   "id": "builtin-sensitive-ntlm-auth",
+   "name": "NTLM/Negotiate auth exposed",
+   "description": "HTTP WWW-Authenticate/Authorization header advertising NTLM or Negotiate (Windows integrated auth) — the handshake is crackable offline if captured.",
+   "enabled": true,
+   "priority": 209,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "payload_regex": [
+     "(www-authenticate|authorization):\\s*(ntlm|negotiate)\\b"
+    ]
+   },
+   "action": {
+    "tag": "sensitive-ntlm-auth",
+    "label": "NTLM/Negotiate auth exposed",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-tor-ports",
+   "name": "Tor network ports",
+   "description": "Traffic on well-known Tor OR/directory/SOCKS ports.",
+   "enabled": true,
+   "priority": 210,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     9001,
+     9030,
+     9040,
+     9050,
+     9051,
+     9150
+    ]
+   },
+   "action": {
+    "tag": "tor-port",
+    "label": "Tor network traffic",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-tor-onion-domain",
+   "name": ".onion domain reference",
+   "description": "A Tor hidden-service (.onion) address seen in DNS/HTTP/mDNS/LLMNR traffic.",
+   "enabled": true,
+   "priority": 211,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "payload_regex": [
+     "\\b[a-z2-7]{16,56}\\.onion\\b"
+    ]
+   },
+   "action": {
+    "tag": "tor-onion-domain",
+    "label": "Tor .onion address",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-suspicious-tld",
+   "name": "High-abuse TLD",
+   "description": "DNS/HTTP traffic referencing a TLD commonly abused for phishing/malware distribution (heuristic, not a live threat-intel feed).",
+   "enabled": false,
+   "priority": 220,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "payload_regex": [
+     "\\.(xyz|top|club|work|zip|mov|country|gq|cf|tk|ml|ga|icu|rest|monster)\\b"
+    ]
+   },
+   "action": {
+    "tag": "suspicious-tld",
+    "label": "High-abuse TLD",
+    "severity": "low"
+   }
+  },
+  {
+   "id": "builtin-domain-typosquat-pattern",
+   "name": "Typosquat-shaped domain",
+   "description": "Multi-hyphen domain name carrying a login/verify/account-style keyword, commonly used in typosquatting/phishing campaigns (e.g. brand-login-secure.com).",
+   "enabled": false,
+   "priority": 221,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "payload_regex": [
+     "\\b[a-z0-9]+-(login|signin|secure|verify|verification|account|update|confirm|support|billing|wallet|password|security|banking|invoice|refund)-[a-z0-9]+\\.(com|net|info|biz|org)\\b"
+    ]
+   },
+   "action": {
+    "tag": "domain-typosquat-pattern",
+    "label": "Typosquat-shaped domain",
+    "severity": "low"
+   }
+  },
+  {
+   "id": "builtin-path-traversal",
+   "name": "Path traversal attempt",
+   "description": "Directory traversal sequence (../, encoded or double-encoded) seen in request traffic.",
+   "enabled": true,
+   "priority": 230,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "request_only": true,
+    "protocols": [
+     "tcp"
+    ],
+    "payload_regex": [
+     "(\\.\\.[\\\\/]){2,}|%2e%2e%2f|%252e%252e%252f"
+    ]
+   },
+   "action": {
+    "tag": "path-traversal",
+    "label": "Path traversal attempt",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-command-injection",
+   "name": "Command injection attempt",
+   "description": "Shell metacharacter sequence commonly used for OS command injection.",
+   "enabled": true,
+   "priority": 231,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "request_only": true,
+    "protocols": [
+     "tcp"
+    ],
+    "payload_regex": [
+     ";\\s*(cat|wget|curl|nc|bash|sh|python|perl)\\s|\\$\\([^)]+\\)|`[^`]+`"
+    ]
+   },
+   "action": {
+    "tag": "command-injection",
+    "label": "Command injection attempt",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-log4shell",
+   "name": "Log4Shell / JNDI injection",
+   "description": "${jndi:...} lookup pattern seen in traffic — the Log4Shell (CVE-2021-44228) exploitation signature.",
+   "enabled": true,
+   "priority": 232,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "request_only": true,
+    "protocols": [
+     "tcp"
+    ],
+    "payload_regex": [
+     "\\$\\{jndi:(ldap|rmi|dns|iiop|corba|nis)://"
+    ]
+   },
+   "action": {
+    "tag": "log4shell",
+    "label": "Log4Shell / JNDI injection",
+    "severity": "critical"
+   }
+  },
+  {
+   "id": "builtin-shellshock",
+   "name": "Shellshock exploitation attempt",
+   "description": "Bash function-definition-in-environment-variable pattern (CVE-2014-6271) seen in traffic.",
+   "enabled": true,
+   "priority": 233,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "request_only": true,
+    "protocols": [
+     "tcp"
+    ],
+    "payload_contains": [
+     "() { :;"
+    ]
+   },
+   "action": {
+    "tag": "shellshock",
+    "label": "Shellshock attempt",
+    "severity": "critical"
+   }
+  },
+  {
+   "id": "builtin-xxe-injection",
+   "name": "XXE injection attempt",
+   "description": "XML external entity declaration (<!ENTITY ... SYSTEM) seen in request traffic — used to read local files or trigger SSRF via a vulnerable XML parser.",
+   "enabled": true,
+   "priority": 234,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "request_only": true,
+    "protocols": [
+     "tcp"
+    ],
+    "payload_regex": [
+     "<!entity\\s+\\S+\\s+system\\s+[\\\"']"
+    ]
+   },
+   "action": {
+    "tag": "xxe-injection",
+    "label": "XXE injection attempt",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-ssrf-attempt",
+   "name": "SSRF probe attempt",
+   "description": "Request targeting a non-HTTP internal scheme (file/gopher/dict) or the cloud instance-metadata address — a common server-side request forgery signature.",
+   "enabled": true,
+   "priority": 235,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "request_only": true,
+    "protocols": [
+     "tcp"
+    ],
+    "payload_regex": [
+     "\\b(file|gopher|dict)://|169\\.254\\.169\\.254|metadata\\.google\\.internal"
+    ]
+   },
+   "action": {
+    "tag": "ssrf-attempt",
+    "label": "SSRF probe attempt",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-ssti-attempt",
+   "name": "Server-side template injection attempt",
+   "description": "Template-expression probe pattern (e.g. {{7*7}}, ${7*7}) commonly used to fingerprint SSTI-vulnerable template engines.",
+   "enabled": true,
+   "priority": 236,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "request_only": true,
+    "protocols": [
+     "tcp"
+    ],
+    "payload_regex": [
+     "\\{\\{\\s*7\\s*\\*\\s*7\\s*\\}\\}|\\$\\{\\s*7\\s*\\*\\s*7\\s*\\}"
+    ]
+   },
+   "action": {
+    "tag": "ssti-attempt",
+    "label": "SSTI attempt",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-insecure-deserialization",
+   "name": "Insecure deserialization payload",
+   "description": "Java (rO0AB... base64 magic bytes) or PHP (O:8:\"stdClass\":...) serialized-object signature seen in request traffic.",
+   "enabled": true,
+   "priority": 237,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "request_only": true,
+    "protocols": [
+     "tcp"
+    ],
+    "payload_regex": [
+     "ro0ab[a-z0-9+/=]{6,}|o:\\d+:\\\"[a-z0-9_\\\\]+\\\":\\d+:\\{"
+    ]
+   },
+   "action": {
+    "tag": "insecure-deserialization",
+    "label": "Insecure deserialization payload",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-webshell-reference",
+   "name": "Known web shell reference",
+   "description": "Filename or marker matching a well-known PHP/ASP web shell (c99, r57, b374k, wso, weevely) seen in request traffic.",
+   "enabled": true,
+   "priority": 238,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "request_only": true,
+    "protocols": [
+     "tcp"
+    ],
+    "payload_regex": [
+     "\\b(c99|r57|b374k|wso|weevely)(shell)?\\b"
+    ]
+   },
+   "action": {
+    "tag": "webshell-reference",
+    "label": "Web shell reference",
+    "severity": "critical"
+   }
+  },
+  {
+   "id": "builtin-root-id-response",
+   "name": "Root id command response",
+   "description": "Unix id command output showing uid/gid/groups as root, the classic testmyids.com IDS validation response.",
+   "enabled": true,
+   "priority": 239,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "payload_regex": [
+     "(?:^|[^A-Za-z0-9_])uid=0\\(root\\)\\s+gid=0\\(root\\)\\s+groups=0\\(root\\)(?![A-Za-z0-9_])"
+    ]
+   },
+   "action": {
+    "tag": "root-id-response",
+    "label": "Root id command response",
+    "severity": "critical"
+   }
+  },
+  {
+   "id": "builtin-nosql-injection",
+   "name": "NoSQL injection pattern",
+   "description": "MongoDB query-operator injection pattern ($where/$ne/$gt as a JSON key) seen in request traffic.",
+   "enabled": true,
+   "priority": 239,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "request_only": true,
+    "protocols": [
+     "tcp"
+    ],
+    "payload_regex": [
+     "\\{\\s*\\\"\\$(where|ne|gt|regex)\\\"\\s*:"
+    ]
+   },
+   "action": {
+    "tag": "nosql-injection",
+    "label": "NoSQL injection attempt",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-crlf-injection",
+   "name": "CRLF / HTTP response-splitting attempt",
+   "description": "URL-encoded CRLF sequence injected into a request line/parameter, used for HTTP response splitting or header/cookie injection.",
+   "enabled": true,
+   "priority": 243,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "request_only": true,
+    "protocols": [
+     "tcp"
+    ],
+    "payload_regex": [
+     "%0d%0a(set-cookie|location):"
+    ]
+   },
+   "action": {
+    "tag": "crlf-injection",
+    "label": "CRLF injection attempt",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-ldap-injection",
+   "name": "LDAP injection pattern",
+   "description": "LDAP search-filter injection pattern (wildcard/always-true filter) seen in request traffic.",
+   "enabled": true,
+   "priority": 244,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "request_only": true,
+    "protocols": [
+     "tcp"
+    ],
+    "payload_regex": [
+     "\\(\\s*\\|\\s*\\(.*=\\*\\)\\)|\\(\\s*&\\s*\\(.*=\\*\\)\\)"
+    ]
+   },
+   "action": {
+    "tag": "ldap-injection",
+    "label": "LDAP injection attempt",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-struts2-ognl-injection",
+   "name": "Struts2 OGNL injection attempt",
+   "description": "OGNL expression invoking Runtime.exec via a Content-Type/parameter, the CVE-2017-5638-style Apache Struts2 exploitation signature.",
+   "enabled": true,
+   "priority": 245,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "request_only": true,
+    "protocols": [
+     "tcp"
+    ],
+    "payload_regex": [
+     "%\\{.*getruntime\\(\\).*exec|ognl\\.ognlcontext"
+    ]
+   },
+   "action": {
+    "tag": "struts2-ognl-injection",
+    "label": "Struts2 OGNL injection attempt",
+    "severity": "critical"
+   }
+  },
+  {
+   "id": "builtin-spring4shell-attempt",
+   "name": "Spring4Shell exploitation attempt",
+   "description": "class.module.classLoader parameter-pollution pattern seen in request traffic — the Spring4Shell (CVE-2022-22965) exploitation signature.",
+   "enabled": true,
+   "priority": 246,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "request_only": true,
+    "protocols": [
+     "tcp"
+    ],
+    "payload_regex": [
+     "class\\.module\\.classloader"
+    ]
+   },
+   "action": {
+    "tag": "spring4shell-attempt",
+    "label": "Spring4Shell attempt",
+    "severity": "critical"
+   }
+  },
+  {
+   "id": "builtin-p2p-bittorrent",
+   "name": "BitTorrent / P2P traffic",
+   "description": "BitTorrent peer-wire protocol handshake seen in traffic.",
+   "enabled": true,
+   "priority": 240,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "payload_contains": [
+     "BitTorrent protocol"
+    ]
+   },
+   "action": {
+    "tag": "p2p-bittorrent",
+    "label": "BitTorrent traffic",
+    "severity": "low"
+   }
+  },
+  {
+   "id": "builtin-crypto-mining",
+   "name": "Cryptocurrency mining (Stratum)",
+   "description": "Stratum mining-pool protocol messages seen in traffic — cryptojacking/unauthorized mining signal.",
+   "enabled": true,
+   "priority": 241,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "payload_contains": [
+     "mining.subscribe",
+     "mining.notify",
+     "mining.authorize"
+    ]
+   },
+   "action": {
+    "tag": "crypto-mining",
+    "label": "Cryptomining traffic",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-suspicious-user-agent",
+   "name": "Known scanner/attack-tool user agent",
+   "description": "HTTP User-Agent header matching a well-known scanning/exploitation tool (sqlmap, Nikto, Nmap, masscan, etc.).",
+   "enabled": true,
+   "priority": 242,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "request_only": true,
+    "protocols": [
+     "tcp"
+    ],
+    "payload_regex": [
+     "user-agent:\\s*[^\\r\\n]*(sqlmap|nikto|nmap|masscan|zgrab|metasploit|dirbuster|gobuster|wpscan|whatweb|acunetix|nessus|openvas|qualys|burpsuite|hydra|nuclei|ffuf|feroxbuster)"
+    ]
+   },
+   "action": {
+    "tag": "suspicious-user-agent",
+    "label": "Scanner tool user agent",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-eicar-test-string",
+   "name": "EICAR antivirus test string",
+   "description": "The standardized EICAR test file signature — not real malware, but its presence in traffic confirms AV/content-inspection is (or isn't) actually scanning the stream.",
+   "enabled": true,
+   "priority": 250,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "payload_contains": [
+     "X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR"
+    ]
+   },
+   "action": {
+    "tag": "eicar-test-string",
+    "label": "EICAR test string",
+    "severity": "info"
+   }
+  },
+  {
+   "id": "builtin-iot-default-credentials",
+   "name": "IoT/Telnet default credential attempt",
+   "description": "Common factory-default username:password pair (admin/admin, root/12345, etc.) attempted over Telnet — the classic Mirai-family IoT botnet infection signature.",
+   "enabled": true,
+   "priority": 251,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     23
+    ],
+    "payload_regex": [
+     "\\b(admin|root|support|user|guest|default):(admin|root|12345|123456|password|default|guest|1234|toor)\\b"
+    ]
+   },
+   "action": {
+    "tag": "iot-default-credentials",
+    "label": "IoT default credential attempt",
+    "severity": "critical"
+   }
+  },
+  {
+   "id": "builtin-ransomware-note-language",
+   "name": "Ransomware note language",
+   "description": "Phrasing characteristic of a ransomware ransom note (files encrypted + payment demand) seen in cleartext traffic.",
+   "enabled": true,
+   "priority": 252,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "payload_regex": [
+     "your (files|documents|data)\\s+(have been|were|has been)\\s+encrypted",
+     "decrypt.{0,30}(bitcoin|btc|monero|xmr)"
+    ]
+   },
+   "action": {
+    "tag": "ransomware-note-language",
+    "label": "Ransomware note language",
+    "severity": "critical"
+   }
+  },
+  {
+   "id": "builtin-crypto-mining-pool-domain",
+   "name": "Cryptomining pool domain reference",
+   "description": "DNS/HTTP traffic referencing a well-known public cryptocurrency mining pool — unauthorized/cryptojacking signal distinct from the raw Stratum protocol check.",
+   "enabled": true,
+   "priority": 253,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "payload_regex": [
+     "\\b[a-z0-9.-]*(minexmr|nanopool|ethermine|f2pool|antpool|2miners|supportxmr)\\.[a-z]{2,}\\b"
+    ]
+   },
+   "action": {
+    "tag": "crypto-mining-pool-domain",
+    "label": "Cryptomining pool domain",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-phishing-urgency-language",
+   "name": "Phishing urgency/credential-harvest language",
+   "description": "Account-verification urgency phrasing (verify/confirm/suspended + immediately/24 hours) commonly used in phishing lures.",
+   "enabled": true,
+   "priority": 260,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "payload_regex": [
+     "\\b(verify|confirm|re-?validate)\\b[^.]{0,25}\\b(your\\s+)?(account|password|identity)\\b[^.]{0,25}\\b(immediately|urgent(ly)?|24\\s*hours|suspend(ed)?)\\b"
+    ]
+   },
+   "action": {
+    "tag": "phishing-urgency-language",
+    "label": "Phishing urgency language",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-punycode-domain",
+   "name": "Punycode/IDN homograph domain",
+   "description": "xn-- (punycode) encoded domain label — a common technique for homograph/lookalike-domain phishing.",
+   "enabled": false,
+   "priority": 261,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "payload_regex": [
+     "\\bxn--[a-z0-9-]+\\b"
+    ]
+   },
+   "action": {
+    "tag": "punycode-domain",
+    "label": "Punycode/IDN domain",
+    "severity": "low"
+   }
+  },
+  {
+   "id": "builtin-port-scan",
+   "name": "Port scan / reconnaissance",
+   "description": "Stateful: flags a source touching many distinct destination ports within a short window.",
+   "enabled": true,
+   "priority": 5,
+   "source": "builtin",
+   "mode": "stateful",
+   "match": {
+    "protocols": [
+     "tcp",
+     "udp"
+    ]
+   },
+   "action": {
+    "tag": "port-scan",
+    "label": "Port scan detected",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-policy-adult-content-label",
+   "name": "Adult-content self-label (RTA) detected",
+   "description": "The industry-standard RTA (\"Restricted To Adults\", ICRA/ASACP) self-rating label, which adult sites are expected to publish specifically so content filters can detect them.",
+   "enabled": false,
+   "priority": 300,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "payload_regex": [
+     "rta-5042-1996-1400-1577-rta"
+    ]
+   },
+   "action": {
+    "tag": "policy-adult-content",
+    "label": "Adult content (RTA label)",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-policy-adult-content-domain",
+   "name": "Adult-content domain heuristic",
+   "description": "Hostname containing a common adult-industry keyword (heuristic domain-shape match, the same technique DNS/URL content filters use — not a curated site list).",
+   "enabled": false,
+   "priority": 301,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "payload_regex": [
+     "\\b[a-z0-9-]*(porn|xxx|nsfw)[a-z0-9-]*\\.(com|net|org|xxx|tv|cam|to|io)\\b"
+    ]
+   },
+   "action": {
+    "tag": "policy-adult-content",
+    "label": "Adult content (domain heuristic)",
+    "severity": "low"
+   }
+  },
+  {
+   "id": "builtin-policy-weapons-marketplace",
+   "name": "Weapons marketplace language",
+   "description": "Commerce-context language for firearms/ammunition/suppressors (buy/sell/ship + weapon term) seen in cleartext traffic — a policy/compliance signal, not a technical exploitation risk.",
+   "enabled": false,
+   "priority": 302,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "payload_regex": [
+     "\\b(buy|sell|selling|ship(ping)?)\\b[^.\\r\\n]{0,25}\\b(firearms?|handguns?|pistols?|rifles?|shotguns?|ammunition|ammo|silencers?|suppressors?)\\b",
+     "\\b(guns?|firearms?|weapons?)\\s+for\\s+sale\\b"
+    ]
+   },
+   "action": {
+    "tag": "policy-weapons-content",
+    "label": "Weapons marketplace language",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-policy-drugs-marketplace",
+   "name": "Illegal drug marketplace language",
+   "description": "Commerce-context language for controlled substances (drug name + sale/quantity/pricing term) seen in cleartext traffic — commonly seen in darknet-market traffic.",
+   "enabled": false,
+   "priority": 303,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "payload_regex": [
+     "\\b(cocaine|heroin|fentanyl|methamphetamine|crystal meth|mdma|ecstasy|lsd)\\b[^.\\r\\n]{0,25}\\b(for sale|kilo|kg|gram|grams|ounce|price|shipping|stealth)\\b",
+     "\\bdark ?net market\\b"
+    ]
+   },
+   "action": {
+    "tag": "policy-drugs-content",
+    "label": "Drug marketplace language",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-policy-fraud-carding",
+   "name": "Stolen payment data marketplace language",
+   "description": "Carding-forum jargon (CVV/fullz/dumps + sale/pricing term) seen in cleartext traffic — stolen-payment-data marketplace signal.",
+   "enabled": false,
+   "priority": 304,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "payload_regex": [
+     "\\b(cvv2?|fullz|dumps\\+pin|dumps)\\b[^.\\r\\n]{0,20}\\b(for sale|price|\\$\\d)\\b",
+     "\\bcarding\\b[^.\\r\\n]{0,15}\\b(forum|tutorial|method)\\b"
+    ]
+   },
+   "action": {
+    "tag": "policy-fraud-content",
+    "label": "Stolen payment data marketplace",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-policy-unlicensed-gambling",
+   "name": "Unlicensed gambling marketplace language",
+   "description": "Offshore/unlicensed online-gambling promotional language (casino/sportsbook + deposit-bonus/no-verification term) seen in cleartext traffic.",
+   "enabled": false,
+   "priority": 305,
+   "source": "builtin",
+   "mode": "regex",
+   "match": {
+    "payload_regex": [
+     "\\b(casino|sportsbook|online poker)\\b[^.\\r\\n]{0,20}\\b(deposit bonus|no.?verification|no.?kyc)\\b"
+    ]
+   },
+   "action": {
+    "tag": "policy-gambling-content",
+    "label": "Unlicensed gambling language",
+    "severity": "low"
+   }
+  },
+  {
+   "id": "builtin-tcp-scan-null",
+   "name": "TCP NULL scan",
+   "description": "A TCP segment with no flags set at all - nmap -sN. No legitimate stack emits one.",
+   "enabled": true,
+   "priority": 7,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "tcp_flags": [
+     "NONE"
+    ]
+   },
+   "action": {
+    "tag": "scan-null",
+    "label": "TCP NULL scan",
+    "severity": "critical"
+   }
+  },
+  {
+   "id": "builtin-tcp-scan-xmas",
+   "name": "TCP Xmas scan",
+   "description": "FIN+PSH+URG set together - nmap -sX. Lights up the segment 'like a Christmas tree'.",
+   "enabled": true,
+   "priority": 7,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "tcp_flags": [
+     "FIN,PSH,URG"
+    ]
+   },
+   "action": {
+    "tag": "scan-xmas",
+    "label": "TCP Xmas scan",
+    "severity": "critical"
+   }
+  },
+  {
+   "id": "builtin-tcp-scan-fin",
+   "name": "TCP FIN scan",
+   "description": "A bare FIN with no established session - nmap -sF, probing closed ports without a handshake.",
+   "enabled": true,
+   "priority": 7,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "tcp_flags": [
+     "FIN"
+    ]
+   },
+   "action": {
+    "tag": "scan-fin",
+    "label": "TCP FIN scan",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-tcp-scan-maimon",
+   "name": "TCP Maimon scan",
+   "description": "FIN+ACK probe (nmap -sM), exploiting BSD-derived stacks that drop it on open ports.",
+   "enabled": true,
+   "priority": 7,
+   "source": "builtin",
+   "mode": "stateful",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "tcp_flags": [
+     "FIN,ACK"
+    ],
+    "count_threshold": 20,
+    "window_seconds": 10,
+    "group_by": "src_ip"
+   },
+   "action": {
+    "tag": "scan-maimon",
+    "label": "TCP Maimon scan",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-tcp-scan-synfin",
+   "name": "TCP SYN/FIN scan",
+   "description": "SYN and FIN set at once - a contradictory combination used to slip past stateless filters.",
+   "enabled": true,
+   "priority": 7,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "tcp_flags": [
+     "FIN,SYN"
+    ]
+   },
+   "action": {
+    "tag": "scan-synfin",
+    "label": "TCP SYN/FIN scan",
+    "severity": "critical"
+   }
+  },
+  {
+   "id": "builtin-tcp-scan-urg",
+   "name": "TCP URG-only probe",
+   "description": "URG alone, with no ACK - a malformed probe used for OS fingerprinting.",
+   "enabled": true,
+   "priority": 7,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "tcp_flags": [
+     "URG"
+    ]
+   },
+   "action": {
+    "tag": "scan-urg",
+    "label": "TCP URG-only probe",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-tcp-scan-all",
+   "name": "TCP all-flags scan",
+   "description": "Every flag bit set - a deliberately malformed fingerprinting probe.",
+   "enabled": true,
+   "priority": 7,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "tcp_flags": [
+     "CWR,ECE,URG,ACK,PSH,RST,SYN,FIN"
+    ]
+   },
+   "action": {
+    "tag": "scan-all",
+    "label": "TCP all-flags scan",
+    "severity": "critical"
+   }
+  },
+  {
+   "id": "builtin-tcp-rst-sweep",
+   "name": "TCP RST/ACK sweep",
+   "description": "20+ RST+ACK responses from the same source within 10s - individually normal (any rejected connection produces one), but a burst of them from one host is the reply pattern a port scan leaves behind on closed ports. Counted rather than fired on the first packet, since a single RST+ACK carries no signal at all.",
+   "enabled": true,
+   "priority": 90,
+   "source": "builtin",
+   "mode": "stateful",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "tcp_flags": [
+     "RST,ACK"
+    ],
+    "count_threshold": 20,
+    "window_seconds": 10,
+    "group_by": "src_ip"
+   },
+   "action": {
+    "tag": "tcp-reset-sweep",
+    "label": "TCP RST/ACK sweep",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-icmp-redirect",
+   "name": "ICMP redirect",
+   "description": "An ICMP redirect rewrites a host's routing table - a classic MITM primitive and almost never legitimate on a modern LAN.",
+   "enabled": true,
+   "priority": 58,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "icmp",
+     "icmpv6"
+    ],
+    "icmp_types": [
+     5
+    ]
+   },
+   "action": {
+    "tag": "icmp-redirect",
+    "label": "ICMP redirect",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-icmp-timestamp",
+   "name": "ICMP timestamp request",
+   "description": "Timestamp probes are used to fingerprint the host clock and OS, and to bypass ping-based filters.",
+   "enabled": false,
+   "priority": 58,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "icmp",
+     "icmpv6"
+    ],
+    "icmp_types": [
+     13
+    ]
+   },
+   "action": {
+    "tag": "icmp-timestamp",
+    "label": "ICMP timestamp request",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-icmp-addr-mask",
+   "name": "ICMP address mask request",
+   "description": "Address-mask probes map subnet layout during reconnaissance.",
+   "enabled": false,
+   "priority": 58,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "icmp",
+     "icmpv6"
+    ],
+    "icmp_types": [
+     17
+    ]
+   },
+   "action": {
+    "tag": "icmp-addr-mask",
+    "label": "ICMP address mask request",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-icmp-info-request",
+   "name": "ICMP information request",
+   "description": "An obsolete (RFC 792) request type; its presence is a scanner, not a real host.",
+   "enabled": false,
+   "priority": 58,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "icmp",
+     "icmpv6"
+    ],
+    "icmp_types": [
+     15
+    ]
+   },
+   "action": {
+    "tag": "icmp-info-request",
+    "label": "ICMP information request",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-icmp-router-advert",
+   "name": "ICMP router advertisement",
+   "description": "Rogue router advertisements redirect a whole segment's default gateway.",
+   "enabled": false,
+   "priority": 58,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "icmp",
+     "icmpv6"
+    ],
+    "icmp_types": [
+     9
+    ]
+   },
+   "action": {
+    "tag": "icmp-router-advert",
+    "label": "ICMP router advertisement",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-icmp-unreachable",
+   "name": "ICMP destination unreachable",
+   "description": "Unreachable messages, including the admin-prohibited replies a firewall emits under scan.",
+   "enabled": false,
+   "priority": 58,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "icmp",
+     "icmpv6"
+    ],
+    "icmp_types": [
+     3
+    ]
+   },
+   "action": {
+    "tag": "icmp-unreachable",
+    "label": "ICMP destination unreachable",
+    "severity": "info"
+   }
+  },
+  {
+   "id": "builtin-arp-gratuitous",
+   "name": "Gratuitous ARP",
+   "description": "An unsolicited ARP reply. Legitimate during failover, but also how an attacker poisons neighbours' caches - the stateful builtin-arp-spoof monitor tracks whether the binding actually changed.",
+   "enabled": false,
+   "priority": 62,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "arp"
+    ],
+    "arp_opcodes": [
+     2
+    ]
+   },
+   "action": {
+    "tag": "arp-gratuitous",
+    "label": "Gratuitous ARP",
+    "severity": "info"
+   }
+  },
+  {
+   "id": "builtin-rarp",
+   "name": "RARP request",
+   "description": "Reverse ARP (opcode 3/4) - obsolete since BOOTP, so present-day RARP is either ancient equipment or someone probing for it.",
+   "enabled": false,
+   "priority": 62,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "arp",
+     "rarp"
+    ],
+    "arp_opcodes": [
+     3,
+     4
+    ]
+   },
+   "action": {
+    "tag": "rarp",
+    "label": "RARP",
+    "severity": "low"
+   }
+  },
+  {
+   "id": "builtin-mdns",
+   "name": "mDNS (Bonjour)",
+   "description": "Multicast DNS service discovery - maps every advertised host and service on the segment.",
+   "enabled": false,
+   "priority": 120,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "udp",
+     "mdns"
+    ],
+    "ports": [
+     5353
+    ]
+   },
+   "action": {
+    "tag": "mdns",
+    "label": "mDNS (Bonjour)",
+    "severity": "info"
+   }
+  },
+  {
+   "id": "builtin-llmnr",
+   "name": "LLMNR",
+   "description": "Link-Local Multicast Name Resolution - the protocol Responder abuses to harvest NTLM hashes.",
+   "enabled": false,
+   "priority": 120,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "udp",
+     "tcp",
+     "llmnr"
+    ],
+    "ports": [
+     5355
+    ]
+   },
+   "action": {
+    "tag": "llmnr",
+    "label": "LLMNR",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-nbns",
+   "name": "NetBIOS name service",
+   "description": "NetBIOS name resolution - legacy Windows discovery, and the other half of an LLMNR/NBT-NS poisoning attack.",
+   "enabled": false,
+   "priority": 120,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "udp",
+     "nbns"
+    ],
+    "ports": [
+     137
+    ]
+   },
+   "action": {
+    "tag": "nbns",
+    "label": "NetBIOS name service",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-nbds",
+   "name": "NetBIOS datagram",
+   "description": "NetBIOS datagram service - legacy Windows browse-list traffic.",
+   "enabled": false,
+   "priority": 120,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "udp"
+    ],
+    "ports": [
+     138
+    ]
+   },
+   "action": {
+    "tag": "nbds",
+    "label": "NetBIOS datagram",
+    "severity": "info"
+   }
+  },
+  {
+   "id": "builtin-ssdp",
+   "name": "SSDP / UPnP",
+   "description": "UPnP discovery - enumerates IoT devices and is a well-known reflection/amplification vector.",
+   "enabled": false,
+   "priority": 120,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "udp"
+    ],
+    "ports": [
+     1900
+    ]
+   },
+   "action": {
+    "tag": "ssdp",
+    "label": "SSDP / UPnP",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-wsd",
+   "name": "WS-Discovery",
+   "description": "Web Services Discovery - printer/camera enumeration and a high-factor amplification vector.",
+   "enabled": false,
+   "priority": 120,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "udp"
+    ],
+    "ports": [
+     3702
+    ]
+   },
+   "action": {
+    "tag": "wsd",
+    "label": "WS-Discovery",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-lldp",
+   "name": "LLDP",
+   "description": "Link Layer Discovery Protocol - switches advertising port, VLAN and chassis details.",
+   "enabled": false,
+   "priority": 120,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "eth_types": [
+     35020
+    ]
+   },
+   "action": {
+    "tag": "lldp",
+    "label": "LLDP",
+    "severity": "info"
+   }
+  },
+  {
+   "id": "builtin-cdp",
+   "name": "CDP",
+   "description": "Cisco Discovery Protocol - leaks device model, IOS version, VLAN and management address.",
+   "enabled": false,
+   "priority": 120,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "cdp"
+    ]
+   },
+   "action": {
+    "tag": "cdp",
+    "label": "CDP",
+    "severity": "info"
+   }
+  },
+  {
+   "id": "builtin-ldap",
+   "name": "LDAP (cleartext)",
+   "description": "Unencrypted LDAP - directory queries and simple binds carry credentials in the clear.",
+   "enabled": false,
+   "priority": 100,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp",
+     "udp"
+    ],
+    "ports": [
+     389,
+     3268
+    ]
+   },
+   "action": {
+    "tag": "ldap",
+    "label": "LDAP (cleartext)",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-ldaps",
+   "name": "LDAPS",
+   "description": "LDAP over TLS.",
+   "enabled": false,
+   "priority": 100,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     636,
+     3269
+    ]
+   },
+   "action": {
+    "tag": "ldaps",
+    "label": "LDAPS",
+    "severity": "info"
+   }
+  },
+  {
+   "id": "builtin-kerberos",
+   "name": "Kerberos",
+   "description": "Kerberos authentication - AS-REQ/TGS traffic is the target of AS-REP roasting and Kerberoasting.",
+   "enabled": false,
+   "priority": 100,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp",
+     "udp"
+    ],
+    "ports": [
+     88,
+     464
+    ]
+   },
+   "action": {
+    "tag": "kerberos",
+    "label": "Kerberos",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-tacacs",
+   "name": "TACACS+",
+   "description": "TACACS+ device administration - the credentials protecting the network gear itself.",
+   "enabled": false,
+   "priority": 100,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     49
+    ]
+   },
+   "action": {
+    "tag": "tacacs",
+    "label": "TACACS+",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-msrpc",
+   "name": "MSRPC endpoint mapper",
+   "description": "Windows RPC endpoint mapper - the entry point for lateral movement and countless RCEs.",
+   "enabled": false,
+   "priority": 100,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp",
+     "udp"
+    ],
+    "ports": [
+     135
+    ]
+   },
+   "action": {
+    "tag": "msrpc",
+    "label": "MSRPC endpoint mapper",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-winrm",
+   "name": "WinRM",
+   "description": "Windows Remote Management - remote PowerShell, a primary lateral-movement channel.",
+   "enabled": false,
+   "priority": 100,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     5985,
+     5986
+    ]
+   },
+   "action": {
+    "tag": "winrm",
+    "label": "WinRM",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-rlogin",
+   "name": "rlogin / rsh / rexec",
+   "description": "Berkeley r-services - no encryption and trust-based authentication. Any use is a finding.",
+   "enabled": true,
+   "priority": 100,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     512,
+     513,
+     514
+    ]
+   },
+   "action": {
+    "tag": "rlogin",
+    "label": "rlogin / rsh / rexec",
+    "severity": "critical"
+   }
+  },
+  {
+   "id": "builtin-x11",
+   "name": "X11 forwarding",
+   "description": "Unauthenticated X11 exposes the whole display: keystrokes and screen contents.",
+   "enabled": false,
+   "priority": 100,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     6000,
+     6001,
+     6002,
+     6003,
+     6004,
+     6005
+    ]
+   },
+   "action": {
+    "tag": "x11",
+    "label": "X11 forwarding",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-svc-mysql",
+   "name": "MySQL / MariaDB traffic",
+   "description": "MySQL / MariaDB on 3306/33060. Database and infrastructure services are rarely meant to be reachable across a monitored segment.",
+   "enabled": false,
+   "priority": 130,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     3306,
+     33060
+    ]
+   },
+   "action": {
+    "tag": "svc-mysql",
+    "label": "MySQL / MariaDB",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-svc-postgres",
+   "name": "PostgreSQL traffic",
+   "description": "PostgreSQL on 5432. Database and infrastructure services are rarely meant to be reachable across a monitored segment.",
+   "enabled": false,
+   "priority": 130,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     5432
+    ]
+   },
+   "action": {
+    "tag": "svc-postgres",
+    "label": "PostgreSQL",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-svc-mssql",
+   "name": "Microsoft SQL Server traffic",
+   "description": "Microsoft SQL Server on 1433/1434. Database and infrastructure services are rarely meant to be reachable across a monitored segment.",
+   "enabled": false,
+   "priority": 130,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     1433,
+     1434
+    ]
+   },
+   "action": {
+    "tag": "svc-mssql",
+    "label": "Microsoft SQL Server",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-svc-oracle",
+   "name": "Oracle TNS traffic",
+   "description": "Oracle TNS on 1521/1526/1830. Database and infrastructure services are rarely meant to be reachable across a monitored segment.",
+   "enabled": false,
+   "priority": 130,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     1521,
+     1526,
+     1830
+    ]
+   },
+   "action": {
+    "tag": "svc-oracle",
+    "label": "Oracle TNS",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-svc-mongodb",
+   "name": "MongoDB traffic",
+   "description": "MongoDB on 27017/27018/27019. Database and infrastructure services are rarely meant to be reachable across a monitored segment.",
+   "enabled": false,
+   "priority": 130,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     27017,
+     27018,
+     27019
+    ]
+   },
+   "action": {
+    "tag": "svc-mongodb",
+    "label": "MongoDB",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-svc-redis",
+   "name": "Redis traffic",
+   "description": "Redis on 6379/6380. Database and infrastructure services are rarely meant to be reachable across a monitored segment.",
+   "enabled": false,
+   "priority": 130,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     6379,
+     6380
+    ]
+   },
+   "action": {
+    "tag": "svc-redis",
+    "label": "Redis",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-svc-memcached",
+   "name": "Memcached traffic",
+   "description": "Memcached on 11211. Database and infrastructure services are rarely meant to be reachable across a monitored segment.",
+   "enabled": false,
+   "priority": 130,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     11211
+    ]
+   },
+   "action": {
+    "tag": "svc-memcached",
+    "label": "Memcached",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-svc-elastic",
+   "name": "Elasticsearch traffic",
+   "description": "Elasticsearch on 9200/9300. Database and infrastructure services are rarely meant to be reachable across a monitored segment.",
+   "enabled": false,
+   "priority": 130,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     9200,
+     9300
+    ]
+   },
+   "action": {
+    "tag": "svc-elastic",
+    "label": "Elasticsearch",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-svc-cassandra",
+   "name": "Cassandra traffic",
+   "description": "Cassandra on 9042/9160. Database and infrastructure services are rarely meant to be reachable across a monitored segment.",
+   "enabled": false,
+   "priority": 130,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     9042,
+     9160
+    ]
+   },
+   "action": {
+    "tag": "svc-cassandra",
+    "label": "Cassandra",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-svc-couchdb",
+   "name": "CouchDB traffic",
+   "description": "CouchDB on 5984/6984. Database and infrastructure services are rarely meant to be reachable across a monitored segment.",
+   "enabled": false,
+   "priority": 130,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     5984,
+     6984
+    ]
+   },
+   "action": {
+    "tag": "svc-couchdb",
+    "label": "CouchDB",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-svc-influxdb",
+   "name": "InfluxDB traffic",
+   "description": "InfluxDB on 8086. Database and infrastructure services are rarely meant to be reachable across a monitored segment.",
+   "enabled": false,
+   "priority": 130,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     8086
+    ]
+   },
+   "action": {
+    "tag": "svc-influxdb",
+    "label": "InfluxDB",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-svc-neo4j",
+   "name": "Neo4j / Bolt traffic",
+   "description": "Neo4j / Bolt on 7687/7474. Database and infrastructure services are rarely meant to be reachable across a monitored segment.",
+   "enabled": false,
+   "priority": 130,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     7687,
+     7474
+    ]
+   },
+   "action": {
+    "tag": "svc-neo4j",
+    "label": "Neo4j / Bolt",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-svc-clickhouse",
+   "name": "ClickHouse traffic",
+   "description": "ClickHouse on 8123/9000. Database and infrastructure services are rarely meant to be reachable across a monitored segment.",
+   "enabled": false,
+   "priority": 130,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     8123
+    ]
+   },
+   "action": {
+    "tag": "svc-clickhouse",
+    "label": "ClickHouse",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-svc-etcd",
+   "name": "etcd traffic",
+   "description": "etcd on 2379/2380. Database and infrastructure services are rarely meant to be reachable across a monitored segment.",
+   "enabled": false,
+   "priority": 130,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     2379,
+     2380
+    ]
+   },
+   "action": {
+    "tag": "svc-etcd",
+    "label": "etcd",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-svc-zookeeper",
+   "name": "ZooKeeper traffic",
+   "description": "ZooKeeper on 2181/2888/3888. Database and infrastructure services are rarely meant to be reachable across a monitored segment.",
+   "enabled": false,
+   "priority": 130,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     2181,
+     2888,
+     3888
+    ]
+   },
+   "action": {
+    "tag": "svc-zookeeper",
+    "label": "ZooKeeper",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-svc-consul",
+   "name": "Consul traffic",
+   "description": "Consul on 8500/8600. Database and infrastructure services are rarely meant to be reachable across a monitored segment.",
+   "enabled": false,
+   "priority": 130,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     8500,
+     8600
+    ]
+   },
+   "action": {
+    "tag": "svc-consul",
+    "label": "Consul",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-svc-amqp",
+   "name": "AMQP / RabbitMQ traffic",
+   "description": "AMQP / RabbitMQ on 5672/5671/15672. Database and infrastructure services are rarely meant to be reachable across a monitored segment.",
+   "enabled": false,
+   "priority": 130,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     5672,
+     5671,
+     15672
+    ]
+   },
+   "action": {
+    "tag": "svc-amqp",
+    "label": "AMQP / RabbitMQ",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-svc-kafka",
+   "name": "Kafka traffic",
+   "description": "Kafka on 9092/9093. Database and infrastructure services are rarely meant to be reachable across a monitored segment.",
+   "enabled": false,
+   "priority": 130,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     9092,
+     9093
+    ]
+   },
+   "action": {
+    "tag": "svc-kafka",
+    "label": "Kafka",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-svc-nats",
+   "name": "NATS traffic",
+   "description": "NATS on 4222/6222/8222. Database and infrastructure services are rarely meant to be reachable across a monitored segment.",
+   "enabled": false,
+   "priority": 130,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     4222,
+     6222,
+     8222
+    ]
+   },
+   "action": {
+    "tag": "svc-nats",
+    "label": "NATS",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-svc-stomp",
+   "name": "STOMP traffic",
+   "description": "STOMP on 61613/61614. Database and infrastructure services are rarely meant to be reachable across a monitored segment.",
+   "enabled": false,
+   "priority": 130,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     61613,
+     61614
+    ]
+   },
+   "action": {
+    "tag": "svc-stomp",
+    "label": "STOMP",
+    "severity": "low"
+   }
+  },
+  {
+   "id": "builtin-svc-jmx-rmi",
+   "name": "Java RMI / JMX traffic",
+   "description": "Java RMI / JMX on 1099/1098/9999. Database and infrastructure services are rarely meant to be reachable across a monitored segment.",
+   "enabled": true,
+   "priority": 130,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     1099,
+     1098
+    ]
+   },
+   "action": {
+    "tag": "svc-jmx-rmi",
+    "label": "Java RMI / JMX",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-svc-jdwp",
+   "name": "Java debug wire protocol traffic",
+   "description": "Java debug wire protocol on 5005/8000. Database and infrastructure services are rarely meant to be reachable across a monitored segment.",
+   "enabled": true,
+   "priority": 130,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     5005
+    ]
+   },
+   "action": {
+    "tag": "svc-jdwp",
+    "label": "Java debug wire protocol",
+    "severity": "critical"
+   }
+  },
+  {
+   "id": "builtin-svc-docker-api",
+   "name": "Docker remote API traffic",
+   "description": "Docker remote API on 2375/2376. Database and infrastructure services are rarely meant to be reachable across a monitored segment.",
+   "enabled": true,
+   "priority": 130,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     2375,
+     2376
+    ]
+   },
+   "action": {
+    "tag": "svc-docker-api",
+    "label": "Docker remote API",
+    "severity": "critical"
+   }
+  },
+  {
+   "id": "builtin-svc-kubelet",
+   "name": "Kubernetes kubelet / API traffic",
+   "description": "Kubernetes kubelet / API on 6443/10250/10255. Database and infrastructure services are rarely meant to be reachable across a monitored segment.",
+   "enabled": true,
+   "priority": 130,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     6443,
+     10250,
+     10255
+    ]
+   },
+   "action": {
+    "tag": "svc-kubelet",
+    "label": "Kubernetes kubelet / API",
+    "severity": "critical"
+   }
+  },
+  {
+   "id": "builtin-ics-s7comm",
+   "name": "Siemens S7comm traffic",
+   "description": "Siemens S7comm industrial-control traffic. Unauthenticated by design - any appearance on a monitored segment matters.",
+   "enabled": false,
+   "priority": 45,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     102
+    ]
+   },
+   "action": {
+    "tag": "ics-s7comm",
+    "label": "Siemens S7comm",
+    "severity": "critical"
+   }
+  },
+  {
+   "id": "builtin-ics-bacnet",
+   "name": "BACnet traffic",
+   "description": "BACnet industrial-control traffic. Unauthenticated by design - any appearance on a monitored segment matters.",
+   "enabled": false,
+   "priority": 45,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "udp"
+    ],
+    "ports": [
+     47808,
+     47809
+    ]
+   },
+   "action": {
+    "tag": "ics-bacnet",
+    "label": "BACnet",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-ics-iec104",
+   "name": "IEC 60870-5-104 traffic",
+   "description": "IEC 60870-5-104 industrial-control traffic. Unauthenticated by design - any appearance on a monitored segment matters.",
+   "enabled": false,
+   "priority": 45,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     2404
+    ]
+   },
+   "action": {
+    "tag": "ics-iec104",
+    "label": "IEC 60870-5-104",
+    "severity": "critical"
+   }
+  },
+  {
+   "id": "builtin-ics-opcua",
+   "name": "OPC UA traffic",
+   "description": "OPC UA industrial-control traffic. Unauthenticated by design - any appearance on a monitored segment matters.",
+   "enabled": false,
+   "priority": 45,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     4840,
+     4843
+    ]
+   },
+   "action": {
+    "tag": "ics-opcua",
+    "label": "OPC UA",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-ics-ethernetip",
+   "name": "EtherNet/IP traffic",
+   "description": "EtherNet/IP industrial-control traffic. Unauthenticated by design - any appearance on a monitored segment matters.",
+   "enabled": false,
+   "priority": 45,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp",
+     "udp"
+    ],
+    "ports": [
+     44818,
+     2222
+    ]
+   },
+   "action": {
+    "tag": "ics-ethernetip",
+    "label": "EtherNet/IP",
+    "severity": "critical"
+   }
+  },
+  {
+   "id": "builtin-ics-profinet",
+   "name": "PROFINET traffic",
+   "description": "PROFINET industrial-control traffic. Unauthenticated by design - any appearance on a monitored segment matters.",
+   "enabled": false,
+   "priority": 45,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "udp"
+    ],
+    "ports": [
+     34962,
+     34963,
+     34964
+    ]
+   },
+   "action": {
+    "tag": "ics-profinet",
+    "label": "PROFINET",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-ics-fins",
+   "name": "OMRON FINS traffic",
+   "description": "OMRON FINS industrial-control traffic. Unauthenticated by design - any appearance on a monitored segment matters.",
+   "enabled": false,
+   "priority": 45,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp",
+     "udp"
+    ],
+    "ports": [
+     9600
+    ]
+   },
+   "action": {
+    "tag": "ics-fins",
+    "label": "OMRON FINS",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-ics-melsec",
+   "name": "Mitsubishi MELSEC traffic",
+   "description": "Mitsubishi MELSEC industrial-control traffic. Unauthenticated by design - any appearance on a monitored segment matters.",
+   "enabled": false,
+   "priority": 45,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     5006,
+     5007
+    ]
+   },
+   "action": {
+    "tag": "ics-melsec",
+    "label": "Mitsubishi MELSEC",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-ics-crimson",
+   "name": "Red Lion Crimson traffic",
+   "description": "Red Lion Crimson industrial-control traffic. Unauthenticated by design - any appearance on a monitored segment matters.",
+   "enabled": false,
+   "priority": 45,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     789
+    ]
+   },
+   "action": {
+    "tag": "ics-crimson",
+    "label": "Red Lion Crimson",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-ics-hart",
+   "name": "HART-IP traffic",
+   "description": "HART-IP industrial-control traffic. Unauthenticated by design - any appearance on a monitored segment matters.",
+   "enabled": false,
+   "priority": 45,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp",
+     "udp"
+    ],
+    "ports": [
+     5094
+    ]
+   },
+   "action": {
+    "tag": "ics-hart",
+    "label": "HART-IP",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-ics-codesys",
+   "name": "CODESYS traffic",
+   "description": "CODESYS industrial-control traffic. Unauthenticated by design - any appearance on a monitored segment matters.",
+   "enabled": false,
+   "priority": 45,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     1200,
+     2455
+    ]
+   },
+   "action": {
+    "tag": "ics-codesys",
+    "label": "CODESYS",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-ics-pcworx",
+   "name": "PC Worx traffic",
+   "description": "PC Worx industrial-control traffic. Unauthenticated by design - any appearance on a monitored segment matters.",
+   "enabled": false,
+   "priority": 45,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     1962
+    ]
+   },
+   "action": {
+    "tag": "ics-pcworx",
+    "label": "PC Worx",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-proto-echo",
+   "name": "Echo (RFC 862)",
+   "description": "Obsolete echo service - a classic amplification/loop vector.",
+   "enabled": false,
+   "priority": 140,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp",
+     "udp"
+    ],
+    "ports": [
+     7
+    ]
+   },
+   "action": {
+    "tag": "proto-echo",
+    "label": "Echo (RFC 862)",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-proto-discard",
+   "name": "Discard (RFC 863)",
+   "description": "Obsolete discard service.",
+   "enabled": false,
+   "priority": 140,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp",
+     "udp"
+    ],
+    "ports": [
+     9
+    ]
+   },
+   "action": {
+    "tag": "proto-discard",
+    "label": "Discard (RFC 863)",
+    "severity": "low"
+   }
+  },
+  {
+   "id": "builtin-proto-daytime",
+   "name": "Daytime (RFC 867)",
+   "description": "Obsolete daytime service - amplification vector.",
+   "enabled": false,
+   "priority": 140,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp",
+     "udp"
+    ],
+    "ports": [
+     13
+    ]
+   },
+   "action": {
+    "tag": "proto-daytime",
+    "label": "Daytime (RFC 867)",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-proto-qotd",
+   "name": "QOTD (RFC 865)",
+   "description": "Quote of the day - an amplification vector still found on printers.",
+   "enabled": false,
+   "priority": 140,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp",
+     "udp"
+    ],
+    "ports": [
+     17
+    ]
+   },
+   "action": {
+    "tag": "proto-qotd",
+    "label": "QOTD (RFC 865)",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-proto-chargen",
+   "name": "CHARGEN (RFC 864)",
+   "description": "Character generator - one of the highest-factor UDP amplification vectors in existence.",
+   "enabled": false,
+   "priority": 140,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp",
+     "udp"
+    ],
+    "ports": [
+     19
+    ]
+   },
+   "action": {
+    "tag": "proto-chargen",
+    "label": "CHARGEN (RFC 864)",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-proto-time",
+   "name": "Time (RFC 868)",
+   "description": "Obsolete time protocol.",
+   "enabled": false,
+   "priority": 140,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp",
+     "udp"
+    ],
+    "ports": [
+     37
+    ]
+   },
+   "action": {
+    "tag": "proto-time",
+    "label": "Time (RFC 868)",
+    "severity": "low"
+   }
+  },
+  {
+   "id": "builtin-proto-whois",
+   "name": "WHOIS",
+   "description": "WHOIS lookups in cleartext.",
+   "enabled": false,
+   "priority": 140,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     43
+    ]
+   },
+   "action": {
+    "tag": "proto-whois",
+    "label": "WHOIS",
+    "severity": "info"
+   }
+  },
+  {
+   "id": "builtin-proto-gopher",
+   "name": "Gopher",
+   "description": "Gopher - long obsolete, and a favourite SSRF pivot protocol.",
+   "enabled": false,
+   "priority": 140,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     70
+    ]
+   },
+   "action": {
+    "tag": "proto-gopher",
+    "label": "Gopher",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-proto-finger",
+   "name": "Finger",
+   "description": "Finger enumerates local user accounts. Obsolete and information-leaking by design.",
+   "enabled": false,
+   "priority": 140,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     79
+    ]
+   },
+   "action": {
+    "tag": "proto-finger",
+    "label": "Finger",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-proto-ident",
+   "name": "Ident (auth)",
+   "description": "Ident - leaks the local username owning a connection.",
+   "enabled": false,
+   "priority": 140,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     113
+    ]
+   },
+   "action": {
+    "tag": "proto-ident",
+    "label": "Ident (auth)",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-proto-nntp",
+   "name": "NNTP",
+   "description": "Usenet news transport.",
+   "enabled": false,
+   "priority": 140,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     119,
+     563
+    ]
+   },
+   "action": {
+    "tag": "proto-nntp",
+    "label": "NNTP",
+    "severity": "low"
+   }
+  },
+  {
+   "id": "builtin-proto-irc",
+   "name": "IRC",
+   "description": "IRC - still the control channel for a long tail of botnet families.",
+   "enabled": false,
+   "priority": 140,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     6660,
+     6661,
+     6662,
+     6663,
+     6664,
+     6665,
+     6666,
+     6667,
+     6668,
+     6669,
+     6697
+    ]
+   },
+   "action": {
+    "tag": "proto-irc",
+    "label": "IRC",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-proto-rsync",
+   "name": "rsync daemon",
+   "description": "An rsync daemon, frequently exposed with no authentication and world-readable modules.",
+   "enabled": false,
+   "priority": 140,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     873
+    ]
+   },
+   "action": {
+    "tag": "proto-rsync",
+    "label": "rsync daemon",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-proto-lpd",
+   "name": "LPD printing",
+   "description": "Line printer daemon.",
+   "enabled": false,
+   "priority": 140,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     515
+    ]
+   },
+   "action": {
+    "tag": "proto-lpd",
+    "label": "LPD printing",
+    "severity": "low"
+   }
+  },
+  {
+   "id": "builtin-proto-ipp",
+   "name": "IPP / CUPS",
+   "description": "Internet Printing Protocol.",
+   "enabled": false,
+   "priority": 140,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp",
+     "udp"
+    ],
+    "ports": [
+     631
+    ]
+   },
+   "action": {
+    "tag": "proto-ipp",
+    "label": "IPP / CUPS",
+    "severity": "low"
+   }
+  },
+  {
+   "id": "builtin-proto-afp",
+   "name": "Apple Filing Protocol",
+   "description": "AFP file sharing.",
+   "enabled": false,
+   "priority": 140,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     548
+    ]
+   },
+   "action": {
+    "tag": "proto-afp",
+    "label": "Apple Filing Protocol",
+    "severity": "low"
+   }
+  },
+  {
+   "id": "builtin-proto-nfs",
+   "name": "NFS",
+   "description": "NFS and its portmapper - exports are commonly world-readable.",
+   "enabled": false,
+   "priority": 140,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp",
+     "udp"
+    ],
+    "ports": [
+     2049,
+     111
+    ]
+   },
+   "action": {
+    "tag": "proto-nfs",
+    "label": "NFS",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-proto-iscsi",
+   "name": "iSCSI",
+   "description": "iSCSI - raw block-device access over the network.",
+   "enabled": false,
+   "priority": 140,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     3260
+    ]
+   },
+   "action": {
+    "tag": "proto-iscsi",
+    "label": "iSCSI",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-proto-ipmi",
+   "name": "IPMI / BMC",
+   "description": "IPMI out-of-band management - cipher-zero and hash-disclosure flaws make an exposed BMC a full host compromise.",
+   "enabled": true,
+   "priority": 140,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "udp"
+    ],
+    "ports": [
+     623
+    ]
+   },
+   "action": {
+    "tag": "proto-ipmi",
+    "label": "IPMI / BMC",
+    "severity": "critical"
+   }
+  },
+  {
+   "id": "builtin-proto-bgp",
+   "name": "BGP",
+   "description": "Border Gateway Protocol sessions.",
+   "enabled": false,
+   "priority": 140,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     179
+    ]
+   },
+   "action": {
+    "tag": "proto-bgp",
+    "label": "BGP",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-proto-rip",
+   "name": "RIP",
+   "description": "RIP routing updates - unauthenticated route injection.",
+   "enabled": false,
+   "priority": 140,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "udp"
+    ],
+    "ports": [
+     520,
+     521
+    ]
+   },
+   "action": {
+    "tag": "proto-rip",
+    "label": "RIP",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-proto-ldp",
+   "name": "MPLS LDP",
+   "description": "Label Distribution Protocol.",
+   "enabled": false,
+   "priority": 140,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp",
+     "udp"
+    ],
+    "ports": [
+     646
+    ]
+   },
+   "action": {
+    "tag": "proto-ldp",
+    "label": "MPLS LDP",
+    "severity": "low"
+   }
+  },
+  {
+   "id": "builtin-proto-vrrp-port",
+   "name": "VRRP/HSRP",
+   "description": "Gateway redundancy protocols - a spoofed advertisement takes over the default gateway.",
+   "enabled": false,
+   "priority": 140,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "udp"
+    ],
+    "ports": [
+     1985,
+     3222
+    ]
+   },
+   "action": {
+    "tag": "proto-vrrp-port",
+    "label": "VRRP/HSRP",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-proto-coap",
+   "name": "CoAP",
+   "description": "Constrained Application Protocol - IoT, and an amplification vector.",
+   "enabled": false,
+   "priority": 140,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "udp"
+    ],
+    "ports": [
+     5683,
+     5684
+    ]
+   },
+   "action": {
+    "tag": "proto-coap",
+    "label": "CoAP",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-proto-mqtt",
+   "name": "MQTT (cleartext)",
+   "description": "Unencrypted MQTT - IoT telemetry and commands in the clear.",
+   "enabled": false,
+   "priority": 140,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp",
+     "mqtt"
+    ],
+    "ports": [
+     1883
+    ]
+   },
+   "action": {
+    "tag": "proto-mqtt",
+    "label": "MQTT (cleartext)",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-proto-rtsp",
+   "name": "RTSP",
+   "description": "Camera/streaming control - default credentials are the norm.",
+   "enabled": false,
+   "priority": 140,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp",
+     "udp"
+    ],
+    "ports": [
+     554,
+     8554
+    ]
+   },
+   "action": {
+    "tag": "proto-rtsp",
+    "label": "RTSP",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-proto-sip",
+   "name": "SIP",
+   "description": "SIP signalling - toll fraud and registration hijacking.",
+   "enabled": false,
+   "priority": 140,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp",
+     "udp"
+    ],
+    "ports": [
+     5060,
+     5061
+    ]
+   },
+   "action": {
+    "tag": "proto-sip",
+    "label": "SIP",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-proto-h323",
+   "name": "H.323",
+   "description": "H.323 call setup.",
+   "enabled": false,
+   "priority": 140,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     1720
+    ]
+   },
+   "action": {
+    "tag": "proto-h323",
+    "label": "H.323",
+    "severity": "low"
+   }
+  },
+  {
+   "id": "builtin-proto-iax",
+   "name": "IAX2",
+   "description": "Asterisk inter-exchange protocol.",
+   "enabled": false,
+   "priority": 140,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "udp"
+    ],
+    "ports": [
+     4569
+    ]
+   },
+   "action": {
+    "tag": "proto-iax",
+    "label": "IAX2",
+    "severity": "low"
+   }
+  },
+  {
+   "id": "builtin-proto-teredo",
+   "name": "Teredo",
+   "description": "Teredo IPv6 tunnelling - carries IPv6 straight through IPv4-only filtering.",
+   "enabled": false,
+   "priority": 140,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "udp"
+    ],
+    "ports": [
+     3544
+    ]
+   },
+   "action": {
+    "tag": "proto-teredo",
+    "label": "Teredo",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-proto-socks",
+   "name": "SOCKS proxy",
+   "description": "SOCKS proxy - pivoting and egress laundering.",
+   "enabled": false,
+   "priority": 140,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     1080,
+     1081
+    ]
+   },
+   "action": {
+    "tag": "proto-socks",
+    "label": "SOCKS proxy",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-proto-openvpn",
+   "name": "OpenVPN",
+   "description": "OpenVPN tunnel.",
+   "enabled": false,
+   "priority": 140,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp",
+     "udp"
+    ],
+    "ports": [
+     1194
+    ]
+   },
+   "action": {
+    "tag": "proto-openvpn",
+    "label": "OpenVPN",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-proto-wireguard",
+   "name": "WireGuard",
+   "description": "WireGuard tunnel.",
+   "enabled": false,
+   "priority": 140,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "udp"
+    ],
+    "ports": [
+     51820
+    ]
+   },
+   "action": {
+    "tag": "proto-wireguard",
+    "label": "WireGuard",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-proto-ipsec",
+   "name": "IPsec IKE / NAT-T",
+   "description": "IKE negotiation and NAT traversal.",
+   "enabled": false,
+   "priority": 140,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "udp"
+    ],
+    "ports": [
+     500,
+     4500
+    ]
+   },
+   "action": {
+    "tag": "proto-ipsec",
+    "label": "IPsec IKE / NAT-T",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-proto-l2tp",
+   "name": "L2TP",
+   "description": "L2TP tunnelling.",
+   "enabled": false,
+   "priority": 140,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "udp"
+    ],
+    "ports": [
+     1701
+    ]
+   },
+   "action": {
+    "tag": "proto-l2tp",
+    "label": "L2TP",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-proto-pptp",
+   "name": "PPTP",
+   "description": "PPTP - cryptographically broken (MS-CHAPv2) and trivially decryptable.",
+   "enabled": false,
+   "priority": 140,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp"
+    ],
+    "ports": [
+     1723
+    ]
+   },
+   "action": {
+    "tag": "proto-pptp",
+    "label": "PPTP",
+    "severity": "high"
+   }
+  },
+  {
+   "id": "builtin-proto-ntp",
+   "name": "NTP",
+   "description": "NTP - the monlist amplification vector, and a time-shift attack surface.",
+   "enabled": false,
+   "priority": 140,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "udp"
+    ],
+    "ports": [
+     123
+    ]
+   },
+   "action": {
+    "tag": "proto-ntp",
+    "label": "NTP",
+    "severity": "info"
+   }
+  },
+  {
+   "id": "builtin-proto-snmp-trap",
+   "name": "SNMP trap",
+   "description": "SNMP traps.",
+   "enabled": false,
+   "priority": 140,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "udp",
+     "snmp"
+    ],
+    "ports": [
+     162
+    ]
+   },
+   "action": {
+    "tag": "proto-snmp-trap",
+    "label": "SNMP trap",
+    "severity": "low"
+   }
+  },
+  {
+   "id": "builtin-proto-bittorrent-port",
+   "name": "BitTorrent tracker/DHT",
+   "description": "BitTorrent peer and DHT ports.",
+   "enabled": false,
+   "priority": 140,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp",
+     "udp"
+    ],
+    "ports": [
+     6881,
+     6882,
+     6883,
+     6889,
+     51413
+    ]
+   },
+   "action": {
+    "tag": "proto-bittorrent-port",
+    "label": "BitTorrent tracker/DHT",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-proto-steam",
+   "name": "Steam / game traffic",
+   "description": "Game server traffic - also a UDP reflection vector.",
+   "enabled": false,
+   "priority": 140,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "tcp",
+     "udp"
+    ],
+    "ports": [
+     27015,
+     27016,
+     27036
+    ]
+   },
+   "action": {
+    "tag": "proto-steam",
+    "label": "Steam / game traffic",
+    "severity": "info"
+   }
+  },
+  {
+   "id": "builtin-proto-igmp",
+   "name": "IGMP",
+   "description": "Multicast group membership. Normal on any segment with streaming or discovery, but IGMP queries also enumerate multicast listeners.",
+   "enabled": false,
+   "priority": 140,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "igmp"
+    ]
+   },
+   "action": {
+    "tag": "igmp",
+    "label": "IGMP",
+    "severity": "info"
+   }
+  },
+  {
+   "id": "builtin-proto-gre",
+   "name": "GRE tunnel",
+   "description": "Generic Routing Encapsulation - a tunnel carrying arbitrary traffic past segment boundaries.",
+   "enabled": false,
+   "priority": 130,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "gre"
+    ]
+   },
+   "action": {
+    "tag": "gre",
+    "label": "GRE tunnel",
+    "severity": "medium"
+   }
+  },
+  {
+   "id": "builtin-proto-esp",
+   "name": "IPsec ESP",
+   "description": "Encapsulating Security Payload - encrypted IPsec traffic; the payload is opaque to inspection by design.",
+   "enabled": false,
+   "priority": 130,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "esp"
+    ]
+   },
+   "action": {
+    "tag": "esp",
+    "label": "IPsec ESP",
+    "severity": "info"
+   }
+  },
+  {
+   "id": "builtin-proto-ah",
+   "name": "IPsec AH",
+   "description": "Authentication Header - integrity-protected IPsec traffic.",
+   "enabled": false,
+   "priority": 130,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "ah"
+    ]
+   },
+   "action": {
+    "tag": "ah",
+    "label": "IPsec AH",
+    "severity": "info"
+   }
+  },
+  {
+   "id": "builtin-proto-stp",
+   "name": "STP / RSTP",
+   "description": "Spanning Tree BPDUs. A BPDU with a superior bridge priority from an unexpected port is a topology takeover (STP root hijack).",
+   "enabled": false,
+   "priority": 140,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "stp"
+    ]
+   },
+   "action": {
+    "tag": "stp",
+    "label": "STP",
+    "severity": "low"
+   }
+  },
+  {
+   "id": "builtin-proto-llc",
+   "name": "IEEE 802.2 LLC",
+   "description": "Legacy LLC/SNAP frames - IPX, NetBIOS over LLC and other pre-Ethernet-II encapsulations.",
+   "enabled": false,
+   "priority": 145,
+   "source": "builtin",
+   "mode": "rule",
+   "match": {
+    "protocols": [
+     "llc",
+     "llc-snap"
+    ]
+   },
+   "action": {
+    "tag": "llc",
+    "label": "LLC",
+    "severity": "info"
+   }
+  }
+ ],
+ "COMMON_WEB_LITERAL_MARKERS": [
+  "cache-control",
+  "no-cache",
+  "keep-alive",
+  "user-agent",
+  "content-type",
+  "content-length",
+  "transfer-encoding",
+  "accept-encoding",
+  "accept-language",
+  "upgrade-insecure",
+  "referer",
+  "set-cookie",
+  "connection:",
+  "xmlhttprequest",
+  "text/css",
+  "text/html",
+  "text/javascript",
+  "text/plain",
+  "text/xml",
+  "application/javascript",
+  "application/json",
+  "application/xml",
+  "application/x-www-form",
+  "application/xhtml",
+  "multipart/form-data",
+  "image/jpeg",
+  "image/png",
+  "image/gif",
+  "image/webp",
+  "image/svg",
+  "charset=",
+  "gzip",
+  "http/1.",
+  "get /",
+  "post /",
+  "wp-content",
+  "wp-includes",
+  "document.createelement",
+  "document.body.appendchild",
+  "www-form-urlencoded",
+  "requestid",
+  "version=",
+  "start=",
+  "&output=",
+  "x-request"
+ ],
+ "ENCRYPTED_TRANSPORT_PROTOCOLS": [
+  "tls",
+  "quic"
+ ]
+}
