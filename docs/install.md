@@ -1,20 +1,27 @@
 # Instalar con APT
 
-Sniff4Hound publica un repositorio APT firmado en
-`https://sniff4hound.jorgelsc.dev/apt`. Un script lo configura una vez; después
-las actualizaciones llegan con `apt` como cualquier otro paquete.
+Sniff4Hound publica un repositorio APT firmado, servido por el propio GitHub.
+Un script lo configura una vez; después las actualizaciones llegan con `apt`
+como cualquier otro paquete. Nada depende de un dominio propio:
+
+- el script se descarga de `raw.githubusercontent.com` (rama `main`);
+- el repositorio es la release `apt-<canal>` del proyecto
+  (`https://github.com/jorgelsc-dev/Sniff4Hound/releases/download/apt-next/`), un
+  repositorio *flat* con los paquetes, los índices y las firmas como assets.
 
 ## Instalación
 
 ```bash
-curl -fsSL https://sniff4hound.jorgelsc.dev/install.sh | sudo sh
+curl -fsSL https://raw.githubusercontent.com/jorgelsc-dev/Sniff4Hound/main/packaging/apt/install.sh | sudo sh
 ```
 
 El script:
 
-1. descarga la clave del repositorio y comprueba su huella (fijada en el propio
-   `install.sh` al publicarse) en `/usr/share/keyrings/sniff4hound-archive-keyring.gpg`;
-2. escribe `/etc/apt/sources.list.d/sniff4hound.sources` (formato deb822, con `Signed-By`);
+1. escribe la clave pública del repositorio, que viaja dentro del propio
+   `install.sh` (huella `66CB567A…8F10E9`), en
+   `/usr/share/keyrings/sniff4hound-archive-keyring.asc`. No la descarga, así
+   que nada servido por la release puede añadir otra clave de confianza;
+2. escribe `/etc/apt/sources.list.d/sniff4hound.sources` (deb822, `Suites: ./`, con `Signed-By`);
 3. ejecuta `apt-get update` e instala `sniff4hound`;
 4. instala también `sniff4hound-desktop` si la máquina tiene escritorio gráfico,
    es decir, un gestor de sesiones (GDM, LightDM, SDDM…), sesiones X11/Wayland en
@@ -39,7 +46,7 @@ Opciones: `--channel stable|next`, `--desktop`, `--no-desktop`, `--no-shortcut`,
 `--no-install`, `--uninstall`, `--yes`. Se pasan tras `sh -s --`:
 
 ```bash
-curl -fsSL https://sniff4hound.jorgelsc.dev/install.sh | sudo sh -s -- --channel next
+curl -fsSL https://raw.githubusercontent.com/jorgelsc-dev/Sniff4Hound/main/packaging/apt/install.sh | sudo sh -s -- --channel next
 ```
 
 ## Actualizar
@@ -85,7 +92,7 @@ sudo cat /var/lib/sniff4hound/security-code   # para un navegador normal
 ## Desinstalar
 
 ```bash
-curl -fsSL https://sniff4hound.jorgelsc.dev/install.sh | sudo sh -s -- --uninstall
+curl -fsSL https://raw.githubusercontent.com/jorgelsc-dev/Sniff4Hound/main/packaging/apt/install.sh | sudo sh -s -- --uninstall
 sudo apt purge sniff4hound    # además borra /var/lib/sniff4hound
 ```
 
@@ -99,8 +106,10 @@ firmado con una clave de usar y tirar. Receta y resultados en
 [QA del instalador (2026-12-24)](qa/install-e2e-2026-12-24.md):
 
 ```bash
-packaging/apt/build_repo.sh /tmp/site/apt next=debs/next   # con APT_SIGNING_KEY de prueba
-python3 -m http.server 8765 --bind 127.0.0.1 --directory /tmp/site
+FLAT_DIR=/tmp/flat packaging/apt/build_repo.sh /tmp/legacy next=debs/next   # con APT_SIGNING_KEY de prueba
+mkdir -p /tmp/gh/releases/download && ln -s /tmp/flat/next /tmp/gh/releases/download/apt-next
+python3 -m http.server 8765 --bind 127.0.0.1 --directory /tmp/gh
+# install.sh con RELEASES_URL=http://127.0.0.1:8765/releases/download y la clave pública de prueba
 docker run -d --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
   --network host --tmpfs /run --tmpfs /run/lock <imagen debian/ubuntu con systemd>
 ```
@@ -110,9 +119,18 @@ docker run -d --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
 - `rust.yml` construye los dos `.deb` en cada push a `main` y los publica como
   prerelease `next-*`. Después lanza `docs-pages.yml`.
 - `docs-pages.yml` descarga los `.deb` de las releases
-  (`packaging/apt/fetch_release_debs.sh`) y genera `/apt` con
-  `packaging/apt/build_repo.sh`. Conserva las 3 versiones más recientes por
-  paquete y suite, y publica `install.sh` con la huella de la clave.
+  (`packaging/apt/fetch_release_debs.sh`) y los firma con
+  `packaging/apt/build_repo.sh`, conservando las 3 versiones más recientes por
+  paquete y suite. Con `FLAT_DIR` genera un repositorio flat por suite, y el
+  job `apt-release` lo sube como assets de la release `apt-<suite>`: primero
+  los `.deb`, luego los índices y por último `InRelease`, y borra los paquetes
+  que ya no figuran. Ese job no tiene la clave ni hace checkout.
+- El job `apt` falla si el bloque de clave de `install.sh` no contiene
+  exactamente una clave, o si esa clave no es la que firma.
+- Copia heredada: Pages sigue sirviendo `/apt` e `/install.sh` en
+  `sniff4hound.jorgelsc.dev` mientras queden máquinas antiguas. El postinst de
+  `sniff4hound` reescribe un `sniff4hound.sources` que aún apunte a esa
+  dirección para que use la release del mismo canal (misma clave).
 - La firma se hace en un job aparte (`apt`): runner limpio, sin npm ni pip,
   solo desde `main`. Usa el secret `APT_SIGNING_KEY` del entorno
   `apt-signing` (clave privada en ASCII armor; `APT_SIGNING_PASSPHRASE` es
@@ -127,8 +145,10 @@ docker run -d --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
   rm -rf "$GNUPGHOME"
   ```
 
-  Si la clave rota, la huella de `install.sh` cambia y las máquinas ya
-  configuradas deben volver a ejecutar el script.
-- GitHub Pages no acepta archivos de más de 100 MB. `packaging/deb/build.sh`
+  Si la clave rota, sustituye el bloque de clave pública de `install.sh` en el
+  mismo cambio, y las máquinas ya configuradas deben volver a ejecutar el
+  script. El respaldo de la clave actual está fuera del repositorio (ver
+  `context.md`).
+- GitHub Pages (copia heredada) no acepta archivos de más de 100 MB. `packaging/deb/build.sh`
   falla si un `.deb` pasa de 99 MB, y los paquetes Python antiguos (111 MB) no
   entran en el repositorio.

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- El repositorio APT ya no depende de `sniff4hound.jorgelsc.dev`. `install.sh` se descarga de `raw.githubusercontent.com` y apt usa la release `apt-<canal>` del proyecto, un repositorio flat firmado con la misma clave. La clave pública viaja dentro del script en vez de descargarse. Las instalaciones existentes cambian de source solas en el próximo `apt upgrade`, y Pages mantiene la copia antigua mientras tanto.
 - Instalador y accesos:
   - `install.sh` ya no instala el escritorio en servidores Debian, porque `graphical.target` dejó de contar como interfaz gráfica.
   - Deja un acceso directo de confianza en el escritorio del usuario (`--no-shortcut` lo evita) y `--uninstall` lo quita.

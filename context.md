@@ -38,7 +38,7 @@ historial, en `5b40f96`). La reimplementación avanza por fases.
 - Las versiones `next` son `1.0.0~next.<fecha>` (más que cualquier 0.x de Python y menos que 1.0.0). `stable` empieza en `v1.0.0`.
 - Un `.deb` no puede pasar de 99 MB: Pages no admite archivos de más de 100 MB. Por eso el escritorio va en un paquete aparte.
 - Clave de firma APT: huella `66CB567A…8F10E9` (ed25519, caduca el 2031-12-23), en el secret `APT_SIGNING_KEY` del entorno `apt-signing` (solo `main`). La copia de respaldo y el certificado de revocación están fuera del repo, en `~/.local/share/sniff4hound-apt-signing/` de la máquina del mantenedor.
-- Repo APT en Pages, regenerado en cada despliegue a partir de las GitHub Releases (`next-*` prerelease, `v*` estable). Lo firma el job `apt`, aislado y sin npm ni pip, con el secret del entorno `apt-signing`.
+- Repo APT sin dominio propio: repos flat como assets de las releases `apt-next` y `apt-stable`, regenerados en cada despliegue de docs-pages a partir de las releases `next-*` y `v*`. Los firma el job `apt` (aislado, sin npm ni pip, secret del entorno `apt-signing`) y los sube `apt-release`. `install.sh` sale de raw.githubusercontent.com y lleva dentro la clave pública; Pages conserva la copia antigua y el postinst migra los sources viejos.
 
 ## Pendientes
 - Fase 2c: exportación y logs. 3b: decoders de aplicación, feeds en tiempo real y `/ws/`. Fases 4–6: monitores e historial DNS/ARP, honeypot y móvil, y paridad (v1.0.0 en stable).

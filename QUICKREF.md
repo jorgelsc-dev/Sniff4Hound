@@ -3,7 +3,7 @@
 ## Instalar y actualizar
 
 ```bash
-curl -fsSL https://sniff4hound.jorgelsc.dev/install.sh | sudo sh -s -- --channel next
+curl -fsSL https://raw.githubusercontent.com/jorgelsc-dev/Sniff4Hound/main/packaging/apt/install.sh | sudo sh -s -- --channel next
 sudo apt update && sudo apt upgrade
 ```
 

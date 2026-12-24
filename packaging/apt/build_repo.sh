@@ -5,7 +5,7 @@
 #
 # Example: build_repo.sh public-site/apt stable=debs/stable next=debs/next
 #
-# Layout (served as https://sniff4hound.jorgelsc.dev/apt):
+# Layout (legacy copy on GitHub Pages, https://sniff4hound.jorgelsc.dev/apt):
 #   pool/<suite>/<package>/<file>.deb
 #   dists/<suite>/{InRelease,Release,Release.gpg}
 #   dists/<suite>/main/binary-<arch>/Packages{,.gz,.xz}
@@ -16,6 +16,13 @@
 # APT_SIGNING_PASSPHRASE. With ALLOW_UNSIGNED=1 and no key, the repository is
 # built unsigned (local tests only; apt refuses it without [trusted=yes]).
 # KEEP_VERSIONS (default 3) newest versions of each package per suite are kept.
+#
+# FLAT_DIR=<dir> also writes one flat repository per suite, FLAT_DIR/<suite>/,
+# for the GitHub release `apt-<suite>` (what install.sh points apt at, so the
+# repository does not depend on any custom domain):
+#   <file>.deb, Packages{,.gz,.xz}, Release, InRelease, Release.gpg, keyrings
+# File names use only [A-Za-z0-9._-] (GitHub renames other characters in
+# asset names, so `~` becomes `.`), and Packages points at those names.
 set -euo pipefail
 
 OUT_DIR="${1:?uso: build_repo.sh OUT_DIR SUITE=DEB_DIR...}"
@@ -144,4 +151,39 @@ if (( SIGN )); then
   gpg --batch --export "$KEY_ID" > "$OUT_DIR/sniff4hound-archive-keyring.gpg"
   gpg --batch --armor --export "$KEY_ID" > "$OUT_DIR/sniff4hound-archive-keyring.asc"
   echo "[apt] firmado con $KEY_ID"
+fi
+
+if [[ -n "${FLAT_DIR:-}" ]]; then
+  mkdir -p "$FLAT_DIR"
+  FLAT_DIR="$(cd "$FLAT_DIR" && pwd)"
+  for suite in "${SUITES[@]}"; do
+    flat="$FLAT_DIR/$suite"
+    rm -rf "$flat"
+    mkdir -p "$flat"
+    while IFS= read -r -d '' deb; do
+      name="$(basename "$deb" | sed 's/[^A-Za-z0-9._-]/./g')"
+      cp -f "$deb" "$flat/$name"
+    done < <(find "$OUT_DIR/pool/$suite" -type f -name '*.deb' -print0)
+    (
+      cd "$flat"
+      # Flat layout: apt fetches <URI>/<Filename>, so no "./" prefix.
+      apt-ftparchive packages . | sed 's|^Filename: \./|Filename: |' > Packages
+      gzip -9nkf Packages
+      xz -9kf Packages
+      apt-ftparchive \
+        -o "APT::FTPArchive::Release::Origin=$ORIGIN" \
+        -o "APT::FTPArchive::Release::Label=$ORIGIN" \
+        -o "APT::FTPArchive::Release::Suite=$suite" \
+        -o "APT::FTPArchive::Release::Codename=$suite" \
+        -o "APT::FTPArchive::Release::Description=Sniff4Hound $suite" \
+        release . > Release.tmp
+      mv Release.tmp Release
+      if (( SIGN )); then
+        gpg_sign --clearsign --output InRelease Release
+        gpg_sign --armor --detach-sign --output Release.gpg Release
+        cp "$OUT_DIR/sniff4hound-archive-keyring.gpg" "$OUT_DIR/sniff4hound-archive-keyring.asc" .
+      fi
+    )
+    echo "[apt] flat $suite: $(find "$flat" -name '*.deb' | wc -l) paquetes en $flat"
+  done
 fi

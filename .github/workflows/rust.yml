@@ -3,7 +3,7 @@ name: rust
 # Rust runtime (rust/), desktop shell (desktop-shell/) and their Debian
 # packages. Pull requests run the checks; every push to main also builds the
 # .deb pair and publishes it as a `next-*` prerelease, then asks docs-pages
-# to rebuild the APT repository (https://sniff4hound.jorgelsc.dev/apt, suite
+# to rebuild the APT repository (GitHub releases apt-next/apt-stable, suite
 # `next`). The stable suite is fed by `v*` releases once the Rust runtime
 # reaches parity (see docs/rust-migration.md).
 
@@ -144,6 +144,6 @@ jobs:
             --target "$GITHUB_SHA" \
             --prerelease --latest=false \
             --title "Sniff4Hound next $VERSION (Rust)" \
-            --notes "Rust runtime preview $VERSION. Install or update through APT: curl -fsSL https://sniff4hound.jorgelsc.dev/install.sh | sudo sh -s -- --channel next"
+            --notes "Rust runtime preview $VERSION. Install or update through APT: curl -fsSL https://raw.githubusercontent.com/jorgelsc-dev/Sniff4Hound/main/packaging/apt/install.sh | sudo sh -s -- --channel next"
           # Releases made with GITHUB_TOKEN trigger no workflows; dispatch can.
           gh workflow run docs-pages.yml --repo "$GITHUB_REPOSITORY" --ref main
