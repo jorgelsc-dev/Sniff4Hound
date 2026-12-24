@@ -20,6 +20,7 @@ use wsbuilder::{obj, Json};
 use crate::capture::{CaptureSocket, Options as CaptureOptions};
 use crate::decode::{frame_endpoints, Decoder, LinkType, Packet};
 use crate::error::py_str;
+use crate::history::HistoryRecorder;
 use crate::netutil::{self, Network};
 use crate::packets::{self, Tag};
 use crate::realtime::Hub;
@@ -439,6 +440,8 @@ struct Run {
 pub struct Sniffer {
     store: Store,
     hub: Arc<Hub>,
+    /// DNS and ARP history, fed every packet before detection looks at it.
+    history: Arc<HistoryRecorder>,
     decoder: Decoder,
     options: SnifferOptions,
     state: Mutex<CaptureState>,
@@ -488,6 +491,7 @@ fn sleep_unless(stop: &AtomicBool, total: Duration) -> bool {
 impl Sniffer {
     pub fn new(store: Store, hub: Arc<Hub>, options: SnifferOptions) -> Sniffer {
         Sniffer {
+            history: Arc::new(HistoryRecorder::new(store.clone())),
             store,
             hub,
             decoder: Decoder::new(netutil::local_addresses()),
@@ -506,6 +510,10 @@ impl Sniffer {
             last_stats: Mutex::new(None),
             own_skipped: AtomicU64::new(0),
         }
+    }
+
+    pub fn history(&self) -> &Arc<HistoryRecorder> {
+        &self.history
     }
 
     pub fn decoder(&self) -> &Decoder {
@@ -783,6 +791,7 @@ impl Sniffer {
             self.teardown(old);
         }
         drop(run);
+        self.history.flush();
         self.snapshot()
     }
 
@@ -1015,6 +1024,9 @@ impl Sniffer {
                 self.touch(&packet, false);
                 continue;
             }
+            // History is kept for everything that gets this far: before
+            // detection, muting, exclusions or the decision to persist.
+            self.history.observe(&packet);
             let muted = filters.scope_muted(&packet) || filters.excluded(&packet);
             {
                 let mut s = lock(&self.state);
@@ -1116,6 +1128,9 @@ mod tests {
             &udp_frame(40000, 53, &dns_query("a.example")),
         )]);
         assert_eq!(store.count("packets").unwrap(), 0);
+        // Not stored, yet the lookup is in the history.
+        s.history().flush();
+        assert_eq!(store.count("dns_history").unwrap(), 1);
         store::set_detection_exclude_scopes(&store, &wsbuilder::arr!["private", "public"]).unwrap();
         *lock(&s.filters) = None;
         s.process(vec![packet(

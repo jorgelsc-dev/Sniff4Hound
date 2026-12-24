@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Fase 4a de la migración a Rust: historial DNS/ARP.
+  - Cada consulta DNS, mDNS o LLMNR y cada ARP que ve la captura se agregan en `dns_history`, `arp_bindings` y `arp_events`, haya alerta o no, aunque el paquete no se guarde.
+  - Los cambios ARP generan eventos: dispositivo nuevo, MAC con otra IP, IP que cambia de MAC y discrepancia Ethernet/ARP.
+  - Vuelven `/api/history/dns/`, `/api/history/arp/`, `/api/history/arp/devices/` y `/api/history/arp/events/`, con el fabricante IEEE de cada MAC y el dominio base según la Public Suffix List.
+  - La memoria ARP del recorder ya no crece sin límite ante un flood de remitentes falsos.
 - Fase 3b de la migración a Rust: decoders de aplicación y feeds.
   - Cada paquete se decodifica como en Python: TLS, SSH, HTTP, NTP, SMB, LDAP, Kerberos, QUIC, LLDP, CDP y el resto de `app_decoders.py`, más DHCP, NBNS, SNMP, Syslog, TFTP, RADIUS, Modbus, DNP3 y MQTT. Sus campos se guardan en `details_json`; la contraseña MQTT nunca se lee.
   - Vuelven los listados `/ports/`, `/banners/`, `/tags/`, `/targets/`, `/api/domains/`, `/api/paths/`, `/api/intel/ips/` y `/api/protocols/snapshot/`, con facetas por protocolo.

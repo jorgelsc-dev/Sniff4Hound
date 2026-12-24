@@ -4,12 +4,14 @@
 
 use std::sync::{Arc, OnceLock, Weak};
 
+use wsbuilder::sqlite::DbError;
 use wsbuilder::{arr, obj, App, Json, Request, Response};
 
 use crate::auth::{self, request_token, Auth, Decision};
 use crate::error::{
     coerce_bool, error_response, invalid, read_json_body, required_bool, text_field, ApiResult,
 };
+use crate::history::{self, HistoryFilter};
 use crate::listings::{self, Filter};
 use crate::lists::{self, ListKind};
 use crate::realtime::{self, Hub, Session};
@@ -80,6 +82,26 @@ pub const PORTED_ENDPOINTS: &[(&str, &str, &str)] = &[
         "POST",
         "/api/whitelist/ip",
         "Whitelist one IP and purge its captured data (confirm required).",
+    ),
+    (
+        "GET",
+        "/api/history/dns/",
+        "DNS history: one row per (domain, record type, answer), with its base domain.",
+    ),
+    (
+        "GET",
+        "/api/history/arp/",
+        "ARP history: one row per IP-to-MAC binding, with its IEEE manufacturer.",
+    ),
+    (
+        "GET",
+        "/api/history/arp/devices/",
+        "ARP devices: one row per MAC with every IP it has claimed.",
+    ),
+    (
+        "GET",
+        "/api/history/arp/events/",
+        "ARP changes: new_device, mac_new_ip, ip_mac_changed, mac_mismatch.",
     ),
     (
         "GET/POST",
@@ -1036,6 +1058,66 @@ fn register_listing_routes(app: &mut App, state: &Arc<State>) {
             Ok(Response::json(&listings::protocol_snapshot(&s.store, &f)?))
         }),
     );
+    register_history_routes(app, state);
+}
+
+/// The filter of a `/api/history/*` request (Python `_history_listing`).
+fn history_filter(r: &Request) -> Result<HistoryFilter, crate::error::ApiError> {
+    let text = |key: &str| r.query_param(key).unwrap_or("").trim().to_string();
+    Ok(HistoryFilter {
+        search: text("search"),
+        record_type: text("type"),
+        rcode: text("rcode"),
+        since: listings::parse_since_window(&text("since"))?,
+        ip: text("ip"),
+        mac: text("mac"),
+        kind: text("kind"),
+        domain: text("domain"),
+        parent: text("parent"),
+        limit: listings::parse_limit(r.query_param("limit"), 200, listings::API_MAX_LIMIT)?,
+        offset: listings::parse_offset(r.query_param("offset"))?,
+    })
+}
+
+type HistoryList = fn(&Store, &HistoryFilter) -> Result<Vec<Json>, DbError>;
+type HistoryCount = fn(&Store, &HistoryFilter) -> Result<i64, DbError>;
+
+fn register_history_routes(app: &mut App, state: &Arc<State>) {
+    // Each listing reads only its own filters from HistoryFilter.
+    let routes: [(&str, HistoryList, HistoryCount); 4] = [
+        (
+            "/api/history/dns/",
+            history::list_dns_history,
+            history::count_dns_history,
+        ),
+        (
+            "/api/history/arp/",
+            history::list_arp_bindings,
+            history::count_arp_bindings,
+        ),
+        (
+            "/api/history/arp/devices/",
+            history::list_arp_devices,
+            history::count_arp_devices,
+        ),
+        (
+            "/api/history/arp/events/",
+            history::list_arp_events,
+            history::count_arp_events,
+        ),
+    ];
+    for (path, list, count) in routes {
+        app.api_methods(
+            path,
+            &["GET"],
+            listing_route(state, move |s, r| {
+                let f = history_filter(r)?;
+                let rows = list(&s.store, &f)?;
+                let total = count(&s.store, &f)?;
+                Ok(listing_response(rows, total, f.offset))
+            }),
+        );
+    }
 }
 
 fn register_runtime_routes(app: &mut App, state: &Arc<State>) {

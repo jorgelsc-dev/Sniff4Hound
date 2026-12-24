@@ -58,6 +58,9 @@ opcional.
 | `listings.rs` | Listados de paquetes, payloads, tags, sesiones, dominios, rutas, catálogo de IPs y snapshot de protocolo |
 | `feeds.rs` | Feeds del stream (`?feed=`): parámetros, intervalo y carga de cada entrega |
 | `sniffer.rs` | Motor de captura: hilos por interfaz, caché acotada, jobs, whitelist, ámbitos y exclusiones |
+| `history.rs` | Historial DNS/ARP: observaciones, recorder agregado con su hilo, eventos ARP y listados |
+| `macvendor.rs` | Fabricante IEEE de una MAC (`data/mac_vendors.json`) y su predicado de búsqueda |
+| `domains.rs` | Dominio base y subdominio por la Public Suffix List (`data/public_suffix_list.dat`) |
 | `packets.rs` | Persistencia de paquetes, flujos, tags, payloads, sesiones, dominios y rutas |
 | `runtime.rs` | Modo, motores e interfaces seleccionadas; difunde `runtime_mode` |
 | `realtime.rs` | Hub, tickets, stream SSE, suscripciones periódicas y su hilo repartidor |
