@@ -42,7 +42,8 @@ sniff4hound.service (root, capacidades de red)      sniff4hound-desktop (operado
 | 2c | Exportación (`/api/export/*`) y logs (`/api/logs/*`): dependen de los listados de las fases 3 y 4 y del registro del runtime | pendiente |
 | 3a | Captura `AF_PACKET` por interfaz (`capture.rs`), decodificación L2–L4 con DNS, línea HTTP + Host y SNI TLS (`decode.rs`), caché acotada y jobs de proceso con whitelist, ámbitos y exclusiones (`sniffer.rs`), persistencia de paquetes, flujos, tags, payloads y catálogos de dominios/rutas (`packets.rs`), `/api/runtime/`, `/api/pipeline/reset` y canal en tiempo real SSE con ticket (`realtime.rs`) | hecho |
 | 3b | Decoders de aplicación (`appdecode.rs`: TLS, SSH, HTTP, NTP, SMB, LDAP, LLDP… y DHCP, SNMP, Modbus, MQTT, NBNS, Syslog, TFTP, RADIUS, DNP3), facetas por protocolo (`facets.rs`), listados (`/ports/`, `/banners/`, `/tags/`, `/targets/`, `/api/domains/`, `/api/paths/`, `/api/intel/ips/`, `/api/protocols/snapshot/`) y feeds en tiempo real (`?feed=`, `subscribe_protocol_snapshot`). Quedan los feeds dashboard, analytics, map y soc; `/ws/` no se porta (la consola no usa WebSocket) | hecho |
-| 4 | Monitores, anomalías, rulesets, historial DNS/ARP | pendiente |
+| 4a | Historial DNS/ARP (`history.rs`): recorder agregado que ve cada paquete antes de la detección, eventos ARP, fabricante IEEE (`macvendor.rs`) y dominio base por la PSL (`domains.rs`), y `/api/history/{dns,arp,arp/devices,arp/events}/` | hecho |
+| 4b | Detección: rulesets, catálogo de monitores, motor de anomalías, alertas y sus rutas | pendiente |
 | 5 | Honeypot y listeners, stream móvil, mDNS, IA (`wsbuilder::llm`) | pendiente |
 | — | Retirada de Python (`sniff4hound/`, `tests/`) y del Electron antiguo (`desktop/`); la consola pasa a `web/` | hecho |
 | 6 | Paridad: publicar `v1.0.0` en `stable` | pendiente |
@@ -117,6 +118,13 @@ además un chroot sobre un tmpfs propio (ver
   `persist_mode=alerts` (por defecto) solo se guardan los silenciados, como en
   Python; con `all` se guarda todo. Los bytes crudos y el hex solo se guardan
   para alertas, por lo que hoy nunca.
+- **La búsqueda por fabricante del historial ARP no usa una función SQLite**:
+  wsbuilder no puede registrarlas, así que los prefijos IEEE que casan se
+  calculan en Rust y se pasan como arrays JSON, conservando la regla del
+  prefijo más largo.
+- **La memoria ARP del recorder está acotada** (100.000 IPs o MACs) y al
+  arrancar se cargan las vinculaciones más recientes. Python no tenía tope y
+  cargaba las más antiguas.
 - **Una fila de `sessions` por arranque de captura**. Python creaba una por
   paquete guardado, porque su `session_id` siempre era 0.
 - **La ruta HTTP también se redacta** (`?password=…` → `[REDACTED]`) en

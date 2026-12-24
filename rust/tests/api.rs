@@ -786,6 +786,109 @@ fn seed_capture(data: &std::path::Path) {
     }
 }
 
+#[test]
+fn history_listings_over_http() {
+    use sniff4hound::history::{write_history, ArpEvent, ArpRow, DnsRow};
+    let (app, _services, data) = runtime_app("history");
+    {
+        let config = Config {
+            host: "127.0.0.1".parse().unwrap(),
+            port: 0,
+            data_dir: data.clone(),
+            web_dir: None,
+            require_auth: true,
+            security_code: Some(CODE.into()),
+            db_path: None,
+        };
+        let store = open_store(&config).unwrap();
+        let now = sniff4hound::store::utc_now();
+        let dns = DnsRow {
+            domain: "api.example.co.uk".into(),
+            record_type: "A".into(),
+            answer: "192.0.2.7".into(),
+            source: "dns".into(),
+            transport: "udp".into(),
+            response_count: 1,
+            last_rcode: "NOERROR".into(),
+            ttl_min: Some(30),
+            ttl_max: Some(30),
+            ttl_last: Some(30),
+            last_client: "10.0.0.2".into(),
+            clients: vec!["10.0.0.2".into()],
+            first_seen: now.clone(),
+            last_seen: now.clone(),
+            ..Default::default()
+        };
+        let arp = ArpRow {
+            ip: "10.0.0.9".into(),
+            mac: "00:00:00:aa:bb:cc".into(),
+            interface: "eth0".into(),
+            packet_count: 2,
+            first_seen: now.clone(),
+            last_seen: now.clone(),
+            ..Default::default()
+        };
+        let event = ArpEvent {
+            kind: "new_device".into(),
+            ip: "10.0.0.9".into(),
+            mac: "00:00:00:aa:bb:cc".into(),
+            detail: "first seen claiming 10.0.0.9".into(),
+            occurred_at: now,
+            ..Default::default()
+        };
+        write_history(&store, &[dns], &[arp], &[event]).unwrap();
+    }
+    let (status, body, headers) = get(&app, "/api/history/dns/?parent=example.co.uk", Some(CODE));
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(header(&headers, "x-total-available"), "1");
+    let row = json(&body).at(0).cloned().unwrap();
+    assert_eq!(
+        row.get("base_domain").and_then(Json::as_str),
+        Some("example.co.uk")
+    );
+    assert_eq!(row.get("subdomain").and_then(Json::as_str), Some("api"));
+    assert_eq!(
+        row.get("clients")
+            .and_then(|c| c.at(0))
+            .and_then(Json::as_str),
+        Some("10.0.0.2")
+    );
+    let (_, body, _) = get(&app, "/api/history/dns/?ip=10.0.0.2&type=a", Some(CODE));
+    assert_eq!(json(&body).as_array().map(Vec::len), Some(1));
+    let (_, body, _) = get(&app, "/api/history/dns/?rcode=NXDOMAIN", Some(CODE));
+    assert_eq!(json(&body).as_array().map(Vec::len), Some(0));
+
+    let (status, body, _) = get(&app, "/api/history/arp/?search=xerox", Some(CODE));
+    assert_eq!(status, 200, "{body}");
+    let row = json(&body).at(0).cloned().unwrap();
+    assert_eq!(
+        row.get("mac_vendor").and_then(Json::as_str),
+        Some("XEROX CORPORATION")
+    );
+    assert_eq!(
+        row.get("mac_address_kind").and_then(Json::as_str),
+        Some("global")
+    );
+    let (_, body, _) = get(&app, "/api/history/arp/devices/", Some(CODE));
+    let device = json(&body).at(0).cloned().unwrap();
+    assert_eq!(
+        device.get("current_ip").and_then(Json::as_str),
+        Some("10.0.0.9")
+    );
+    let (_, body, _) = get(&app, "/api/history/arp/events/?kind=new_device", Some(CODE));
+    let event = json(&body).at(0).cloned().unwrap();
+    assert_eq!(
+        event
+            .get("previous_mac_address_kind")
+            .and_then(Json::as_str),
+        Some("invalid")
+    );
+    let (status, _, _) = get(&app, "/api/history/arp/events/?limit=0", Some(CODE));
+    assert_eq!(status, 400);
+    let (status, _, _) = get(&app, "/api/history/dns/", None);
+    assert_eq!(status, 401);
+}
+
 fn header<'a>(headers: &'a wsbuilder::Headers, name: &str) -> &'a str {
     headers.get(name).unwrap_or("")
 }
