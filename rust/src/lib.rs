@@ -89,13 +89,21 @@ impl Services {
         &self.state.hub
     }
 
-    /// Starts the focused engine when `SNIFF4HOUND_CAPTURE_AUTO_START` is on.
+    /// Starts the focused engine when `SNIFF4HOUND_CAPTURE_AUTO_START` is
+    /// on, and resumes capture if it was running when the service last
+    /// stopped, so `apt upgrade` or a reboot does not leave the sensor idle.
     pub fn auto_start(&self) {
         let runtime = &self.state.runtime;
-        if runtime.auto_start() {
-            if let Err(err) = runtime.start(None) {
-                eprintln!("[sniff4hound] arranque automático: {err:?}");
-            }
+        let result = if runtime.auto_start() {
+            runtime.start(None)
+        } else if runtime.resume_requested() {
+            eprintln!("[sniff4hound] reanudando la captura que estaba activa");
+            runtime.start(Some(&wsbuilder::Json::from("sniffer")))
+        } else {
+            return;
+        };
+        if let Err(err) = result {
+            eprintln!("[sniff4hound] arranque automático: {err:?}");
         }
     }
 

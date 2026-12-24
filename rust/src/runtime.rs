@@ -15,6 +15,9 @@ use crate::realtime::Hub;
 use crate::sniffer::Sniffer;
 use crate::store::{utc_now, Store};
 
+/// `runtime_config` key: capture was running when the service stopped.
+pub const CAPTURE_RESUME_KEY: &str = "capture_resume";
+
 pub const ENGINES: [&str; 2] = ["sniffer", "honeypot"];
 const VERIFY_POLL: Duration = Duration::from_millis(50);
 const HONEYPOT_NOT_PORTED: &str = "El honeypot aún no se ha migrado al runtime Rust";
@@ -173,13 +176,31 @@ impl Runtime {
             return Err(not_ported());
         }
         self.sniffer.start();
+        self.remember_capture(true);
         Ok(())
     }
 
     fn stop_engine(&self, name: &str) {
         if name == "sniffer" {
             self.sniffer.stop();
+            self.remember_capture(false);
         }
+    }
+
+    /// Records whether the operator wants capture on, so a service restart
+    /// (`apt upgrade`, reboot) resumes it. `shutdown` leaves it untouched.
+    fn remember_capture(&self, on: bool) {
+        let _ = self
+            .store
+            .set_config(CAPTURE_RESUME_KEY, if on { "1" } else { "0" });
+    }
+
+    /// Whether capture was on when the service last stopped.
+    pub fn resume_requested(&self) -> bool {
+        self.store
+            .config(CAPTURE_RESUME_KEY, "")
+            .map(|v| v.trim() == "1")
+            .unwrap_or(false)
     }
 
     /// Which engines a start/stop names: none means the focused mode.
@@ -366,7 +387,8 @@ impl Runtime {
         self.sniffer.reset_pipeline_counters()
     }
 
-    /// Stops every engine (server shutdown).
+    /// Stops every engine (server shutdown). The operator's choice
+    /// (`capture_resume`) is kept for the next start.
     pub fn shutdown(&self) {
         let _g = guard(&self.lock);
         self.sniffer.stop();
@@ -437,6 +459,20 @@ mod tests {
         // A fresh runtime reads the stored selection back.
         let again = runtime(&store);
         assert_eq!(again.sniffer.selected_interfaces(), vec!["lo".to_string()]);
+    }
+
+    #[test]
+    fn capture_choice_survives_shutdown() {
+        let store = Store::memory();
+        let rt = runtime(&store);
+        assert!(!rt.resume_requested());
+        rt.start(None).unwrap();
+        assert!(rt.resume_requested());
+        rt.shutdown();
+        assert!(rt.resume_requested(), "a restart resumes capture");
+        rt.stop(None);
+        assert!(!rt.resume_requested());
+        assert_eq!(store.config(CAPTURE_RESUME_KEY, "").unwrap(), "0");
     }
 
     #[test]

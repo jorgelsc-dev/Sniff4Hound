@@ -29,6 +29,7 @@ historial, en `5b40f96`). La reimplementación avanza por fases.
 ## Decisiones
 - El barrido de retención es un hilo propio (`spawn_sweeper` en `main.rs`), no depende de la captura.
 - Guarda de origen (`auth::guard_origin`, en `guarded`): un cambio desde otro origen da 403 `bad_origin`. Sin CORS, porque la consola es del mismo origen.
+- `runtime_config.capture_resume` guarda si el operador dejó la captura activa, y el arranque la reanuda (`apt upgrade` reinicia el servicio). El escritorio solo se instala con un display manager o sesiones X11/Wayland, nunca solo por `graphical.target`.
 - Sin detección aún: con `persist_mode=alerts` solo se guardan paquetes silenciados. Una fila de `sessions` por arranque de captura (Python creaba una por paquete). `main.rs` cierra streams y captura al recibir la señal, antes de esperar conexiones.
 - Errores con forma Python (`code`). Durante el bloqueo de auth se rechaza también el código correcto (Python lo aceptaba).
 - Solo `wsbuilder` en Rust, fijado `=0.1.1`. Nada de libc ni de otras crates: FFI mínima con `extern "C"` (geteuid).
@@ -41,4 +42,4 @@ historial, en `5b40f96`). La reimplementación avanza por fases.
 ## Pendientes
 - Crear el secret `APT_SIGNING_KEY` en el entorno `apt-signing`, limitado a `main` (ver `docs/install.md`). Sin él, docs-pages no publica `/apt` ni `install.sh`.
 - Fase 2c: exportación y logs. 3b: decoders de aplicación, feeds en tiempo real y `/ws/`. Fases 4–6: monitores e historial DNS/ARP, honeypot y móvil, y paridad (v1.0.0 en stable).
-- Probar `install.sh` y los scripts del mantenedor en una VM con root.
+- `install.sh` está probado en contenedores Debian 13 y Ubuntu 24.04 con systemd (`docs/qa/install-e2e-2026-12-24.md`). Falta probarlo en una VM con escritorio real y en una interfaz física.

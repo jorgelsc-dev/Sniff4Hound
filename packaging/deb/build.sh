@@ -117,12 +117,18 @@ UNPACKED="$(find dist/desktop-shell -maxdepth 1 -type d -name 'linux*unpacked' |
 
 D="$BUILD_DIR/sniff4hound-desktop"
 install -d "$D/DEBIAN" "$D/usr/lib/sniff4hound-desktop" "$D/usr/bin" "$D/usr/share/applications" \
-  "$D/etc/xdg/autostart" "$D/usr/share/icons/hicolor/512x512/apps" "$D/usr/share/doc/sniff4hound-desktop"
+  "$D/etc/xdg/autostart" "$D/usr/share/doc/sniff4hound-desktop"
 cp -a "$UNPACKED"/. "$D/usr/lib/sniff4hound-desktop/"
 ln -sf ../lib/sniff4hound-desktop/sniff4hound-desktop "$D/usr/bin/sniff4hound-desktop"
 install -m 0644 "$PKG_DIR/sniff4hound-desktop/sniff4hound.desktop" "$D/usr/share/applications/sniff4hound.desktop"
 install -m 0644 "$PKG_DIR/sniff4hound-desktop/sniff4hound-tray.desktop" "$D/etc/xdg/autostart/sniff4hound-tray.desktop"
-install -m 0644 desktop-shell/assets/icon.png "$D/usr/share/icons/hicolor/512x512/apps/sniff4hound.png"
+# Every size a menu, panel, dock or tray asks for, so none is scaled blurry.
+install -D -m 0644 desktop-shell/assets/icon.png "$D/usr/share/icons/hicolor/512x512/apps/sniff4hound.png"
+for icon in "$PKG_DIR"/sniff4hound-desktop/icons/sniff4hound-*.png; do
+  size="${icon##*-}"; size="${size%.png}"
+  install -D -m 0644 "$icon" "$D/usr/share/icons/hicolor/${size}x${size}/apps/sniff4hound.png"
+done
+install -D -m 0644 desktop-shell/assets/icon.png "$D/usr/share/pixmaps/sniff4hound.png"
 install -m 0644 LICENSE "$D/usr/share/doc/sniff4hound-desktop/copyright"
 for script in postinst postrm; do
   install -m 0755 "$PKG_DIR/sniff4hound-desktop/$script" "$D/DEBIAN/$script"

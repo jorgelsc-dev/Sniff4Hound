@@ -26,6 +26,7 @@ nav:
       - API y WS: reference/api.md
       - IA opcional: reference/ai.md
   - QA:
+      - "Instalador APT de punta a punta (2026-12-24)": qa/install-e2e-2026-12-24.md
       - "Migración Rust, fase 3a (2026-12-23)": qa/rust-migration-phase3a-2026-12-23.md
       - "Migración Rust, fase 2b (2026-12-23)": qa/rust-migration-phase2b-2026-12-23.md
       - "Migración Rust, fase 2a (2026-12-23)": qa/rust-migration-phase2a-2026-12-23.md

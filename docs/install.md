@@ -16,12 +16,27 @@ El script:
    `install.sh` al publicarse) en `/usr/share/keyrings/sniff4hound-archive-keyring.gpg`;
 2. escribe `/etc/apt/sources.list.d/sniff4hound.sources` (formato deb822, con `Signed-By`);
 3. ejecuta `apt-get update` e instala `sniff4hound`;
-4. instala también `sniff4hound-desktop` si la máquina tiene entorno gráfico;
+4. instala también `sniff4hound-desktop` si la máquina tiene escritorio gráfico,
+   es decir, un gestor de sesiones (GDM, LightDM, SDDM…), sesiones X11/Wayland en
+   `/usr/share/xsessions` o `/usr/share/wayland-sessions`, o una sesión
+   gráfica abierta. `graphical.target` no cuenta, porque Debian lo usa también
+   en servidores;
 5. añade tu usuario al grupo `sniff4hound` (lee el código de seguridad y controla
-   el servicio desde la bandeja). Cierra sesión y vuelve a entrar para que se aplique.
+   el servicio desde la bandeja). Cierra sesión y vuelve a entrar para que se aplique;
+6. con el escritorio instalado, deja un acceso directo en tu carpeta de
+   escritorio (`Escritorio`/`Desktop`, según `xdg-user-dir`), marcado como de
+   confianza para que GNOME lo abra sin preguntar.
 
-Opciones: `--channel stable|next`, `--desktop`, `--no-desktop`, `--no-install`,
-`--uninstall`, `--yes`. Se pasan tras `sh -s --`:
+Accesos que quedan:
+
+- menú de aplicaciones → **Sniff4Hound** (y su acción "Iniciar solo en la bandeja");
+- icono en la bandeja al iniciar sesión (`/etc/xdg/autostart`);
+- acceso directo en el escritorio;
+- sin escritorio, la consola web en `https://127.0.0.1:45678/` con el código
+  de `sudo cat /var/lib/sniff4hound/security-code`.
+
+Opciones: `--channel stable|next`, `--desktop`, `--no-desktop`, `--no-shortcut`,
+`--no-install`, `--uninstall`, `--yes`. Se pasan tras `sh -s --`:
 
 ```bash
 curl -fsSL https://sniff4hound.jorgelsc.dev/install.sh | sudo sh -s -- --channel next
@@ -33,7 +48,8 @@ curl -fsSL https://sniff4hound.jorgelsc.dev/install.sh | sudo sh -s -- --channel
 sudo apt update && sudo apt upgrade
 ```
 
-El paquete reinicia el servicio con el binario nuevo. Tus datos en
+El paquete reinicia el servicio con el binario nuevo. Si la captura estaba
+activa, se reanuda sola. Si la habías detenido, sigue detenida. Tus datos en
 `/var/lib/sniff4hound` (CA local y bases de datos) se conservan.
 
 ## Canales
@@ -71,6 +87,22 @@ sudo cat /var/lib/sniff4hound/security-code   # para un navegador normal
 ```bash
 curl -fsSL https://sniff4hound.jorgelsc.dev/install.sh | sudo sh -s -- --uninstall
 sudo apt purge sniff4hound    # además borra /var/lib/sniff4hound
+```
+
+`--uninstall` quita los paquetes, el source de APT, la clave y el acceso
+directo del escritorio.
+
+## Probar el instalador sin tocar la máquina
+
+`install.sh` se prueba en contenedores con systemd, contra un repositorio
+firmado con una clave de usar y tirar. Receta y resultados en
+[QA del instalador (2026-12-24)](qa/install-e2e-2026-12-24.md):
+
+```bash
+packaging/apt/build_repo.sh /tmp/site/apt next=debs/next   # con APT_SIGNING_KEY de prueba
+python3 -m http.server 8765 --bind 127.0.0.1 --directory /tmp/site
+docker run -d --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
+  --network host --tmpfs /run --tmpfs /run/lock <imagen debian/ubuntu con systemd>
 ```
 
 ## Mantenimiento del repositorio
