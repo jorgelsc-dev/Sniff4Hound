@@ -601,8 +601,8 @@ pub fn ensure_incremental_autovacuum(store: &Store) -> Json {
     let live =
         (store.pragma_int("page_count") - store.pragma_int("freelist_count")).max(0) * page_size;
     if live > AUTOVACUUM_MIGRATION_MAX_LIVE_BYTES {
-        eprintln!(
-            "[sniff4hound] {}: auto_vacuum=NONE con {} MiB de datos; ejecuta /api/data/compact/ para convertirla",
+        crate::log_warn!(
+            "{}: auto_vacuum=NONE con {} MiB de datos; ejecuta /api/data/compact/ para convertirla",
             store.path().display(),
             live / 1_048_576
         );
@@ -638,7 +638,7 @@ pub fn spawn_sweeper(
             while !stop.load(Ordering::Relaxed) {
                 if Instant::now() >= next {
                     if let Err(err) = enforce_retention(&store, &honeypot_events) {
-                        eprintln!("[sniff4hound] barrido de retención fallido: {err:?}");
+                        crate::log_error!("barrido de retención fallido: {err:?}");
                     }
                     let interval = retention_config(&store)
                         .ok()

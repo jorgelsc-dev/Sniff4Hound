@@ -307,11 +307,11 @@ pub struct Detector {
 fn load_slot(store: &Store, stamp: Stamp) -> CatalogSlot {
     let started = Instant::now();
     let catalog = Catalog::load(store).unwrap_or_else(|err| {
-        eprintln!("[sniff4hound] no se pudo cargar el catálogo de monitores: {err}");
+        crate::log_error!("no se pudo cargar el catálogo de monitores: {err}");
         Catalog::default()
     });
-    eprintln!(
-        "[sniff4hound] catálogo de monitores: {} activos, compilado en {} ms",
+    crate::log_info!(
+        "catálogo de monitores: {} activos, compilado en {} ms",
         catalog.monitors.len(),
         started.elapsed().as_millis()
     );

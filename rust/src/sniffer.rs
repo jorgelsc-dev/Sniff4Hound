@@ -1099,17 +1099,14 @@ impl Sniffer {
                             }
                             Err(err) => {
                                 write_errors += 1;
-                                eprintln!("[sniff4hound] no se pudo guardar un paquete: {err}");
+                                crate::log_error!("no se pudo guardar un paquete: {err}");
                             }
                         }
                     }
                 }
                 Err(err) => {
                     write_errors += keep.len() as i64;
-                    eprintln!(
-                        "[sniff4hound] lote de {} paquetes sin guardar: {err}",
-                        keep.len()
-                    );
+                    crate::log_error!("lote de {} paquetes sin guardar: {err}", keep.len());
                 }
             }
         }
@@ -1268,7 +1265,7 @@ mod tests {
             .and_then(Value::as_str)
             .unwrap()
             .contains("rule-evil"));
-        let (alerts, total) = crate::alerts::recent_alerts(&store, 10, 0, "", "").unwrap();
+        let (alerts, total) = crate::alerts::recent_alerts(&store, 10, 0, "", "", "").unwrap();
         assert_eq!(total, 1);
         assert_eq!(
             alerts[0].get("monitor").and_then(Json::as_str),

@@ -21,8 +21,10 @@ Evidence:
 - Python rotaba sus propios archivos (`log_setup.py`); en Rust no hay equivalente
 Acceptance criteria:
 - decidir journal o archivo propio; /api/logs/config aplica el nivel y /api/logs/tail devuelve las últimas líneas con el filtro de nivel
-PR/commit: N/A — fase 2c
-Status: new
+- decisión (fase 2c): archivo NDJSON propio (`rust/src/logs.rs`) además de stderr para el journal
+PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/440
+Status: ready for review
+Validation (when fixed): cargo test --test api log_settings_and_tail — ok; Electron, Ajustes → Logs lista logs/web.ndjson
 ```
 
 ```text

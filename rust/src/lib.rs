@@ -16,6 +16,7 @@ pub mod decode;
 pub mod detect;
 pub mod domains;
 pub mod error;
+pub mod export;
 pub mod facets;
 pub mod feeds;
 pub mod fsutil;
@@ -23,6 +24,7 @@ pub mod history;
 pub mod listings;
 pub mod lists;
 pub mod local;
+pub mod logs;
 pub mod macvendor;
 pub mod monitors;
 pub mod netutil;
@@ -66,8 +68,8 @@ pub fn open_store(config: &Config) -> Result<store::Store, String> {
     let store = store::Store::open(&config.database_path())?;
     let migration = retention::ensure_incremental_autovacuum(&store);
     if migration.get("state").and_then(wsbuilder::Json::as_str) == Some("compacted") {
-        eprintln!(
-            "[sniff4hound] base convertida a auto_vacuum=INCREMENTAL: {}",
+        crate::log_info!(
+            "base convertida a auto_vacuum=INCREMENTAL: {}",
             migration.dump()
         );
     }
@@ -131,8 +133,8 @@ impl Services {
                     runtime::AutoStart::Waiting(missing)
                         if std::time::Instant::now() >= deadline =>
                     {
-                        eprintln!(
-                            "[sniff4hound] no se inicia la captura: {missing}; elige las interfaces en la consola"
+                        crate::log_warn!(
+                            "no se inicia la captura: {missing}; elige las interfaces en la consola"
                         );
                         return;
                     }
@@ -188,10 +190,7 @@ impl Services {
         match local::serve(&path, handler) {
             Ok(()) => Some(path),
             Err(err) => {
-                eprintln!(
-                    "[sniff4hound] socket local desactivado ({}): {err}",
-                    path.display()
-                );
+                crate::log_warn!("socket local desactivado ({}): {err}", path.display());
                 None
             }
         }
@@ -258,7 +257,7 @@ pub fn build_runtime(
         Some(dir) => match WebRoot::new(dir) {
             Ok(web) => Some(web),
             Err(err) => {
-                eprintln!("[sniff4hound] consola web desactivada: {err}");
+                crate::log_warn!("consola web desactivada: {err}");
                 None
             }
         },

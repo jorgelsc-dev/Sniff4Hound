@@ -29,6 +29,7 @@ nav:
       - "Migración Rust, fase 3b (2026-12-24)": qa/rust-migration-phase3b-2026-12-24.md
       - "Migración Rust, fase 4a (2026-12-24)": qa/rust-migration-phase4a-2026-12-24.md
       - "Migración Rust, fase 4b (2026-12-24)": qa/rust-migration-phase4b-2026-12-24.md
+      - "Migración Rust, fase 2c (2026-12-24)": qa/rust-migration-phase2c-2026-12-24.md
       - "Escritorio sin código y vinculación (2026-12-24)": qa/desktop-auth-local-socket-2026-12-24.md
       - "Instalador APT de punta a punta (2026-12-24)": qa/install-e2e-2026-12-24.md
       - "Migración Rust, fase 3a (2026-12-23)": qa/rust-migration-phase3a-2026-12-23.md

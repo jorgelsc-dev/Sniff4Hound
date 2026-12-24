@@ -5,6 +5,7 @@ use wsbuilder::sqlite::{DbError, Value};
 use wsbuilder::Json;
 
 use crate::detect::describe_match;
+use crate::error::{invalid, ApiError};
 use crate::listings::{attach_flow_ids, attach_review_labels, rows, scrub_packet};
 use crate::monitors;
 use crate::store::Store;
@@ -17,7 +18,67 @@ fn count(store: &Store, sql: &str, args: &[Value]) -> Result<i64, DbError> {
         .unwrap_or(0))
 }
 
-fn alert_filter(since: &str, severity: &str) -> (String, Vec<Value>) {
+/// Python `_normalize_domain_query`: lower case, no root dot, IDNA, and
+/// only valid DNS labels (underscores allowed, for DNS-SD names).
+pub fn normalize_domain_query(value: &str) -> Result<String, ApiError> {
+    let text = value.trim().to_lowercase();
+    let text = text.trim_end_matches('.');
+    if text.is_empty() {
+        return Err(invalid("domain is required"));
+    }
+    let labels: Vec<String> = text
+        .split('.')
+        .map(wsbuilder::dns::to_ascii_label)
+        .collect::<Result<_, _>>()
+        .map_err(|_| invalid("Dominio no válido"))?;
+    let name = labels.join(".");
+    let bad_label = |l: &String| {
+        l.is_empty()
+            || l.len() > 63
+            || l.starts_with('-')
+            || l.ends_with('-')
+            || !l
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    };
+    if name.len() > 253 || labels.iter().any(bad_label) {
+        return Err(invalid("Dominio no válido"));
+    }
+    Ok(name)
+}
+
+/// Python's exact-entity search: an address matches `src_ip`/`dst_ip` in any
+/// of its spellings, anything else the structured domain and HTTP host. Never
+/// a substring, so "alerts about 203.0.113.250" cannot return another host.
+fn entity_clause(search: &str) -> Result<(String, Vec<Value>), ApiError> {
+    if let Ok(ip) = search.parse::<std::net::IpAddr>() {
+        let mut variants = vec![search.to_string()];
+        let canonical = ip.to_string();
+        if canonical != search {
+            variants.push(canonical);
+        }
+        let marks = vec!["?"; variants.len()].join(",");
+        let mut args: Vec<Value> = variants.iter().cloned().map(Value::Text).collect();
+        args.extend(variants.into_iter().map(Value::Text));
+        return Ok((
+            format!("(packets.src_ip IN ({marks}) OR packets.dst_ip IN ({marks}))"),
+            args,
+        ));
+    }
+    let name = normalize_domain_query(search)?;
+    Ok((
+        "(RTRIM(LOWER(packets.domain), '.') = ? OR \
+          RTRIM(LOWER(SUBSTR(packets.http_host, 1, INSTR(packets.http_host || ':', ':') - 1)), '.') = ?)"
+            .into(),
+        vec![Value::Text(name.clone()), Value::Text(name)],
+    ))
+}
+
+fn alert_filter(
+    since: &str,
+    severity: &str,
+    search: &str,
+) -> Result<(String, Vec<Value>), ApiError> {
     let mut clauses = vec![
         "tags.key = 'monitor'".to_string(),
         "tags.severity != ''".to_string(),
@@ -39,7 +100,13 @@ fn alert_filter(since: &str, severity: &str) -> (String, Vec<Value>) {
         ));
         args.extend(wanted.into_iter().map(Value::Text));
     }
-    (format!("WHERE {}", clauses.join(" AND ")), args)
+    let search = search.trim();
+    if !search.is_empty() {
+        let (clause, extra) = entity_clause(search)?;
+        clauses.push(clause);
+        args.extend(extra);
+    }
+    Ok((format!("WHERE {}", clauses.join(" AND ")), args))
 }
 
 /// A hit's `monitor_id`/`detail` tags sit between its `monitor` tag and the
@@ -57,8 +124,9 @@ pub fn recent_alerts(
     offset: i64,
     since: &str,
     severity: &str,
-) -> Result<(Vec<Json>, i64), DbError> {
-    let (filter, args) = alert_filter(since, severity);
+    search: &str,
+) -> Result<(Vec<Json>, i64), ApiError> {
+    let (filter, args) = alert_filter(since, severity, search)?;
     let sibling = |key: &str| {
         format!(
             "(SELECT sibling.value FROM tags AS sibling

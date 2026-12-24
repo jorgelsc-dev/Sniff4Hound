@@ -43,7 +43,7 @@ pub fn load_or_create_ca(dir: &Path) -> Result<CertificateAuthority, String> {
         if ca.not_valid_after() > now + 86_400 {
             return Ok(ca);
         }
-        eprintln!("[sniff4hound] la CA local caduca; se genera una nueva");
+        crate::log_warn!("la CA local caduca; se genera una nueva");
     }
     let ca = CertificateAuthority::create_with(
         CA_COMMON_NAME,

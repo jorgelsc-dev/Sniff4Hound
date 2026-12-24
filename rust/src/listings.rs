@@ -575,6 +575,50 @@ pub fn count_paths(store: &Store, f: &Filter) -> Result<i64, DbError> {
 // ------------------------------------------------------------ IP catalog
 
 /// Python `IPv6Address.is_reserved` (the IETF-reserved prefixes).
+/// Python `_flow_filter`.
+fn flow_filter(f: &Filter) -> Where {
+    let mut w = Where::default();
+    if !f.since.is_empty() {
+        w.add("last_seen >= ?", [Value::from(f.since.as_str())]);
+    }
+    if !f.proto.trim().is_empty() {
+        w.add(
+            "LOWER(proto) = ?",
+            [Value::from(normalize_protocol_name(&f.proto))],
+        );
+    }
+    if !f.search.trim().is_empty() {
+        w.add(
+            "(LOWER(src_ip) LIKE ? OR LOWER(dst_ip) LIKE ? OR LOWER(flow_key) LIKE ? OR \
+              LOWER(banner_text) LIKE ? OR LOWER(tags_json) LIKE ?)",
+            repeat(needle(&f.search), 5),
+        );
+    }
+    w
+}
+
+/// Python `list_flows`: busiest conversations first.
+pub fn list_flows(store: &Store, f: &Filter) -> Result<Vec<Json>, DbError> {
+    let w = flow_filter(f);
+    rows(
+        store,
+        &format!(
+            "SELECT * FROM flows {} ORDER BY packet_count DESC, id DESC LIMIT ? OFFSET ?",
+            w.sql()
+        ),
+        &w.with(page(f)),
+    )
+}
+
+pub fn count_flows(store: &Store, f: &Filter) -> Result<i64, DbError> {
+    let w = flow_filter(f);
+    count(
+        store,
+        &format!("SELECT COUNT(*) FROM flows {}", w.sql()),
+        &w.params,
+    )
+}
+
 fn v6_reserved(ip: std::net::Ipv6Addr) -> bool {
     let first = ip.segments()[0];
     const NETS: &[(u16, u32)] = &[

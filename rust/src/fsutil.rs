@@ -61,8 +61,8 @@ pub fn share_with_group(path: &Path, name: &str) {
     }
     if let Some(gid) = group_gid(name) {
         if let Err(err) = std::os::unix::fs::chown(path, Some(0), Some(gid)) {
-            eprintln!(
-                "[sniff4hound] no se pudo asignar {} al grupo {name}: {err}",
+            crate::log_warn!(
+                "no se pudo asignar {} al grupo {name}: {err}",
                 path.display()
             );
         }
