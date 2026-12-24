@@ -64,7 +64,7 @@ Evidence:
 - Python `Sniffer._parse_tftp` (sniffer.py en 5b40f96): la línea del fichero estaba indentada bajo `if mode`
 Acceptance criteria:
 - el fichero aparece en el resumen siempre que exista; test `snmp_syslog_tftp_radius`
-PR/commit: fase 3b (este PR)
+PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/436
 Status: ready for review
 Validation (when fixed): `cargo test` — verde; captura real «TFTP RRQ file='boot.cfg' mode=octet»
 ```
@@ -77,7 +77,7 @@ Evidence:
 - Python `_make_feed_handler`: `hub.register(ws)` y `hub.broadcast` sin distinguir tipo de cliente
 Acceptance criteria:
 - un stream `?feed=` solo recibe su feed; test `subscriptions_are_due_on_their_interval` y `feeds_push_their_listing`
-PR/commit: fase 3b (este PR)
+PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/436
 Status: ready for review
 Validation (when fixed): `cargo test` — verde
 ```

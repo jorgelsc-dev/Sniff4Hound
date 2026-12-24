@@ -100,7 +100,7 @@ Evidence:
 - rust/src/decode.rs solo decodifica DNS, la línea HTTP y su Host, y el SNI de TLS; Python: `_parse_dhcp`, `_parse_snmp`, `_parse_modbus`… y `app_decoders.decode`
 Acceptance criteria:
 - cada decoder portado con un test de trama sintética y sus claves en `details_json`
-PR/commit: fase 3b, ver docs/qa/rust-migration-phase3b-2026-12-24.md
+PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/436
 Status: ready for review
 Validation (when fixed): `cargo test` — 89 unitarios y 17 de integración en verde; captura real en `lo` (unshare) con SSH, MQTT, Modbus, Syslog, SNMP, NTP y TFTP decodificados
 ```
@@ -113,7 +113,7 @@ Evidence:
 - rust/src/api.rs `realtime_stream` y `dispatch_action`; Python `WS_FEEDS` (protocols, ips, ports, banners, tags, targets, dashboard, analytics, map, domains, paths, ipcatalog)
 Acceptance criteria:
 - cada feed entrega `feed_subscribed` y luego sus `feed_data` con el intervalo pedido, y se prueba con App::dispatch
-PR/commit: fase 3b, ver docs/qa/rust-migration-phase3b-2026-12-24.md
+PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/436
 Status: ready for review
 Validation (when fixed): test `feeds_push_their_listing` (feed_subscribed, feed_data cada 1 s, 501/404/400, protocol_snapshot del canal principal); curl SSE sobre HTTP/2; vista Protocolos en Electron. Quedan dashboard, analytics, map y soc (tarjeta en 3b)
 ```
