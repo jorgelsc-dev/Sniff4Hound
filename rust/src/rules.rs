@@ -134,6 +134,9 @@ fn flag_bit(name: &str) -> Option<u8> {
         .map(|i| 1u8 << i)
 }
 
+/// `ACK` is the first of [`FLAG_NAMES`].
+const ACK_BIT: u8 = 1;
+
 /// Python `parse_tcp_flags`, as a bit set over [`FLAG_NAMES`].
 pub fn parse_tcp_flags(value: &Json) -> u8 {
     match value {
@@ -586,11 +589,26 @@ pub fn build_packet_text_parts(parts: &[&str]) -> String {
     limit_subject(&joined).to_string()
 }
 
-/// Python `_is_http_response_packet`.
+const HTTP_REQUEST_METHODS: &[&str] = &[
+    "GET ", "POST ", "PUT ", "HEAD ", "DELETE ", "OPTIONS ", "PATCH ", "CONNECT ", "TRACE ",
+];
+
+/// Python `_is_http_response_packet`: a status line, or a segment from an
+/// HTTP server port to a client port. Unlike Python, a payload that starts
+/// with a request method is never a response, whatever its source port, so
+/// a request sent from port 80 still meets the generated signatures.
 pub fn is_http_response(packet: &Packet) -> bool {
     let text = packet.payload_text.trim_start();
-    if text.len() >= 5 && text.is_char_boundary(5) && text[..5].eq_ignore_ascii_case("HTTP/") {
+    let starts = |prefix: &str| {
+        text.len() >= prefix.len()
+            && text.is_char_boundary(prefix.len())
+            && text[..prefix.len()].eq_ignore_ascii_case(prefix)
+    };
+    if starts("HTTP/") {
         return true;
+    }
+    if HTTP_REQUEST_METHODS.iter().any(|m| starts(m)) {
+        return false;
     }
     HTTP_SERVER_PORTS.contains(&packet.src_port) && !HTTP_SERVER_PORTS.contains(&packet.dst_port)
 }
@@ -911,7 +929,20 @@ impl Matcher {
         }
         if !self.flag_specs.is_empty() || self.flags_any != 0 || self.flags_all != 0 {
             // Only TCP carries flags, and an undecoded header is not "no flags".
-            if v.proto != "tcp" {
+            // Python looked at `proto`, so on a named port (22 is "ssh") no
+            // flag criterion ever matched, and NULL/FIN/XMAS scans of the
+            // ports that matter went unseen. Without ACK a segment is
+            // abnormal on any port, so those criteria look at the transport.
+            // With ACK it is ordinary established traffic, and counting every
+            // FIN+ACK or RST+ACK of web browsing would make the threshold
+            // monitors (Maimon scan, RST sweep) fire on normal use, so those
+            // keep Python's unnamed-port scope.
+            let tcp = if self.flags_need_ack() {
+                v.proto == "tcp"
+            } else {
+                v.transport == "tcp" || v.proto == "tcp"
+            };
+            if !tcp {
                 return false;
             }
             let Some(flags) = v.tcp_flags else {
@@ -997,6 +1028,12 @@ impl Matcher {
 
     /// Whether this match has an exact enough port constraint to be found
     /// through the port index (Python `_port_indexable`).
+    /// Whether every segment the flag criteria accept carries ACK.
+    fn flags_need_ack(&self) -> bool {
+        let specs = !self.flag_specs.is_empty() && self.flag_specs.iter().all(|f| f & ACK_BIT != 0);
+        specs || self.flags_all & ACK_BIT != 0
+    }
+
     pub fn port_numbers(&self) -> Option<Vec<i64>> {
         if !self.port_regex.is_empty()
             || !self.all.is_empty()
@@ -1145,6 +1182,21 @@ mod tests {
     }
 
     #[test]
+    fn a_request_from_port_80_is_not_a_response() {
+        let request = parse(&tcp_frame(
+            80,
+            51000,
+            0x18,
+            b"GET /admin HTTP/1.1\r\nHost: a\r\n\r\n",
+        ));
+        assert!(!is_http_response(&request));
+        let status = parse(&tcp_frame(51000, 4444, 0x18, b"HTTP/1.1 200 OK\r\n\r\n"));
+        assert!(is_http_response(&status));
+        let body = parse(&tcp_frame(80, 51000, 0x18, b"<html>body</html>"));
+        assert!(is_http_response(&body));
+    }
+
+    #[test]
     fn rules_match_header_and_content() {
         let http = parse(&tcp_frame(
             51000,
@@ -1159,8 +1211,19 @@ mod tests {
         assert!(matcher(r#"{"payload_regex": ["get\\s+/etc"]}"#).matches(&view));
         assert!(!matcher(r#"{"payload_regex": ["(?P<a>x)(?P=a)"]}"#).matches(&view));
         assert!(!matcher(r#"{"exclude_protocols": ["http"], "ports": [80]}"#).matches(&view));
-        // Python: flag criteria need proto == "tcp", so HTTP never matches.
+        // Criteria with ACK keep Python's scope (proto "tcp"), so ordinary
+        // established HTTP does not feed them; without ACK they see every
+        // TCP segment, so a FIN scan of port 80 is caught.
         assert!(!matcher(r#"{"tcp_flags_all": ["PSH", "ACK"]}"#).matches(&view));
+        let fin_scan = parse(&tcp_frame(51000, 80, 0x01, b""));
+        let fin_view = PacketView::new(&fin_scan);
+        assert_ne!(fin_view.proto, "tcp");
+        assert!(matcher(r#"{"tcp_flags": ["FIN"]}"#).matches(&fin_view));
+        assert!(!matcher(r#"{"tcp_flags": ["FIN,ACK"]}"#).matches(&fin_view));
+        let fin_ack = parse(&tcp_frame(51000, 80, 0x11, b""));
+        assert!(!matcher(r#"{"tcp_flags": ["FIN,ACK"]}"#).matches(&PacketView::new(&fin_ack)));
+        let udp = parse(&udp_frame(40000, 53, b"x"));
+        assert!(!matcher(r#"{"tcp_flags_any": ["FIN"]}"#).matches(&PacketView::new(&udp)));
         let raw = parse(&tcp_frame(51000, 4444, 0x18, b"x"));
         let raw_view = PacketView::new(&raw);
         assert_eq!(raw_view.proto, "tcp");

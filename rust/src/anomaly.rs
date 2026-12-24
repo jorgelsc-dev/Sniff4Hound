@@ -8,7 +8,16 @@
 //! [`MAX_KEYS`] keys: past that, keys with nothing inside their window are
 //! dropped, and if that is not enough the detector starts over (counted in
 //! [`AnomalyEngine::resets`]). A flood of spoofed sources therefore costs
-//! bounded memory, at worst forgetting partial counts.
+//! bounded memory, at worst forgetting partial counts. Each key also keeps
+//! no more events than its threshold, so a flood from one source cannot
+//! grow a window either. The port scan keeps one entry per port, not per
+//! packet. ARP bindings are a baseline: when full, new addresses are not
+//! learned, but the ones already known are never forgotten, so flooding
+//! spoofed addresses cannot wipe them before a real spoof.
+//!
+//! The ARP spoof check reads the MAC the ARP body claims
+//! (`arp_sender_mac`), which is what a cache learns, and looks at requests
+//! as well as replies; Python read the Ethernet source of replies only.
 //!
 //! Python checked `proto == "tcp"`/`"udp"`, but the decoder names a packet
 //! after its service (a bare SYN to port 22 is `ssh`, a DNS query `dns`), so
@@ -94,12 +103,14 @@ struct Windows<T> {
 }
 
 impl<T> Windows<T> {
-    /// Adds an event and returns the key's events still inside `window`.
+    /// Adds an event and returns the key's events still inside `window`,
+    /// at most `cap` of them (the newest).
     fn record(
         &mut self,
         key: &str,
         now: Instant,
         window: Duration,
+        cap: usize,
         value: T,
     ) -> &mut VecDeque<(Instant, T)> {
         if !self.events.contains_key(key) && self.events.len() >= MAX_KEYS {
@@ -117,6 +128,9 @@ impl<T> Windows<T> {
         }
         let events = self.events.entry(key.to_string()).or_default();
         events.push_back((now, value));
+        while events.len() > cap.max(1) {
+            events.pop_front();
+        }
         while events
             .front()
             .is_some_and(|(t, _)| now.duration_since(*t) > window)
@@ -144,12 +158,20 @@ fn bare_syn(p: &Packet) -> bool {
     p.tcp_flags.contains("SYN") && !p.tcp_flags.contains("ACK")
 }
 
+/// One source's ports, each with when it was last touched.
+struct ScanSource {
+    ports: HashMap<i64, Instant>,
+    pruned: Instant,
+}
+
 #[derive(Default)]
 struct State {
     arp_bindings: HashMap<String, String>,
     arp_alerts: HashMap<String, Instant>,
+    arp_saturated: u64,
     icmp: Windows<()>,
-    scan: Windows<i64>,
+    scan: HashMap<String, ScanSource>,
+    scan_alerts: HashMap<String, Instant>,
     syn: Windows<()>,
     brute: Windows<()>,
     dns: Windows<()>,
@@ -170,11 +192,20 @@ fn secs(n: u64) -> Duration {
 
 impl State {
     fn arp_spoof(&mut self, p: &Packet, now: Instant, s: &Settings) -> Option<String> {
-        if p.proto != "arp" || p.arp_opcode != 2 {
+        if p.proto != "arp" || !(p.arp_opcode == 1 || p.arp_opcode == 2) {
             return None;
         }
         let ip = p.src_ip.trim().to_string();
-        let mac = p.eth_src.trim().to_lowercase();
+        let claimed = p
+            .detail("arp_sender_mac")
+            .unwrap_or("")
+            .trim()
+            .to_lowercase();
+        let mac = if claimed.is_empty() {
+            p.eth_src.trim().to_lowercase()
+        } else {
+            claimed
+        };
         if ip.is_empty() || mac.is_empty() || ip == "0.0.0.0" {
             return None;
         }
@@ -183,11 +214,10 @@ impl State {
         }
         let Some(known) = self.arp_bindings.get(&ip).cloned() else {
             if self.arp_bindings.len() >= MAX_KEYS {
-                self.arp_bindings.clear();
-                self.arp_alerts.clear();
-                self.resets += 1;
+                self.arp_saturated += 1;
+            } else {
+                self.arp_bindings.insert(ip, mac);
             }
-            self.arp_bindings.insert(ip, mac);
             return None;
         };
         if known == mac {
@@ -205,9 +235,26 @@ impl State {
         Some(format!("{ip} now claimed by {mac}, previously {known}"))
     }
 
+    /// The port scan's per-source cooldown (one window).
+    fn scan_cooled(&mut self, src: &str, now: Instant, window: Duration) -> bool {
+        if self
+            .scan_alerts
+            .get(src)
+            .is_some_and(|t| now.duration_since(*t) < window)
+        {
+            return false;
+        }
+        if self.scan_alerts.len() >= MAX_KEYS {
+            self.scan_alerts
+                .retain(|_, t| now.duration_since(*t) < window);
+        }
+        self.scan_alerts.insert(src.to_string(), now);
+        true
+    }
+
     /// Python `_SlidingWindowFloodDetector._record`: fires and re-arms.
     fn flood(w: &mut Windows<()>, key: &str, now: Instant, window: u64, threshold: usize) -> bool {
-        let events = w.record(key, now, secs(window), ());
+        let events = w.record(key, now, secs(window), threshold, ());
         if events.len() >= threshold {
             events.clear();
             return true;
@@ -243,14 +290,38 @@ impl State {
             return None;
         }
         let window = secs(s.scan_window);
-        let events = self.scan.record(src, now, window, p.dst_port);
-        let distinct: HashSet<i64> = events.iter().map(|(_, port)| *port).collect();
-        if distinct.len() < s.scan_ports || !self.scan.cooled(src, now, window) {
+        if !self.scan.contains_key(src) && self.scan.len() >= MAX_KEYS {
+            self.scan.retain(|_, source| {
+                source
+                    .ports
+                    .values()
+                    .any(|t| now.duration_since(*t) < window)
+            });
+            if self.scan.len() >= MAX_KEYS {
+                self.scan.clear();
+                self.resets += 1;
+            }
+        }
+        let source = self
+            .scan
+            .entry(src.to_string())
+            .or_insert_with(|| ScanSource {
+                ports: HashMap::new(),
+                pruned: now,
+            });
+        source.ports.insert(p.dst_port, now);
+        // Expired ports are dropped at most once a second, so a source that
+        // keeps touching many ports costs one pass per second, not per packet.
+        if source.ports.len() >= s.scan_ports && now.duration_since(source.pruned) >= secs(1) {
+            source.ports.retain(|_, t| now.duration_since(*t) <= window);
+            source.pruned = now;
+        }
+        let distinct = source.ports.len();
+        if distinct < s.scan_ports || !self.scan_cooled(src, now, window) {
             return None;
         }
         Some(format!(
-            "{src} touched {} distinct ports within {}s",
-            distinct.len(),
+            "{src} touched {distinct} distinct ports within {}s",
             s.scan_window
         ))
     }
@@ -281,7 +352,10 @@ impl State {
         }
         let key = format!("{src}->{dst}:{}", p.dst_port);
         let window = secs(s.brute_window);
-        let count = self.brute.record(&key, now, window, ()).len();
+        let count = self
+            .brute
+            .record(&key, now, window, s.brute_threshold, ())
+            .len();
         if count < s.brute_threshold || !self.brute.cooled(&key, now, window) {
             return None;
         }
@@ -370,7 +444,6 @@ impl AnomalyEngine {
         let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         s.resets
             + s.icmp.resets
-            + s.scan.resets
             + s.syn.resets
             + s.brute.resets
             + s.dns.resets
@@ -420,7 +493,9 @@ impl AnomalyEngine {
             }
             let windows = state.generic.entry(monitor.id.clone()).or_default();
             let window = secs(window as u64);
-            let count = windows.record(&key, now, window, ()).len();
+            let count = windows
+                .record(&key, now, window, threshold as usize, ())
+                .len();
             if (count as i64) < threshold || !windows.cooled(&key, now, window) {
                 continue;
             }
@@ -560,7 +635,71 @@ mod tests {
             engine.evaluate_at(&PacketView::new(&syn(&src, 80)), &cat, now);
         }
         let state = engine.state.lock().unwrap();
-        assert!(state.scan.events.len() <= MAX_KEYS && state.syn.events.len() <= MAX_KEYS);
-        assert!(state.scan.resets >= 1);
+        assert!(state.scan.len() <= MAX_KEYS && state.syn.events.len() <= MAX_KEYS);
+        assert!(state.resets >= 1);
+    }
+
+    #[test]
+    fn one_source_cannot_grow_a_window() {
+        let engine = AnomalyEngine::new(Settings::from_env());
+        let cat = catalog();
+        let now = Instant::now();
+        let packet = syn("10.0.0.7", 22);
+        for _ in 0..10_000 {
+            engine.evaluate_at(&PacketView::new(&packet), &cat, now);
+        }
+        let state = engine.state.lock().unwrap();
+        let s = Settings::from_env();
+        assert!(state
+            .brute
+            .events
+            .values()
+            .all(|e| e.len() <= s.brute_threshold));
+        assert!(state
+            .syn
+            .events
+            .values()
+            .all(|e| e.len() <= s.syn_threshold));
+        assert_eq!(state.scan["10.0.0.7"].ports.len(), 1);
+    }
+
+    fn arp(op: u16, sender_mac: [u8; 6], sender_ip: [u8; 4]) -> Packet {
+        let mut body = vec![0, 1, 8, 0, 6, 4];
+        body.extend(op.to_be_bytes());
+        body.extend(sender_mac);
+        body.extend(sender_ip);
+        body.extend([0u8; 6]);
+        body.extend([10, 0, 0, 1]);
+        parse(&crate::decode::tests::ethernet(0x0806, &body))
+    }
+
+    #[test]
+    fn arp_spoof_reads_the_claimed_mac_and_keeps_its_baseline() {
+        let engine = AnomalyEngine::new(Settings::from_env());
+        let cat = catalog();
+        let now = Instant::now();
+        let gateway = [10, 0, 0, 1];
+        let (real, fake) = ([2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2]);
+        // Both frames come from the same Ethernet source: only the ARP body
+        // tells them apart. A request teaches the binding too.
+        assert!(engine
+            .evaluate_at(&PacketView::new(&arp(1, real, gateway)), &cat, now)
+            .is_empty());
+        // Fill the table with spoofed addresses: the gateway stays known.
+        for i in 0..(MAX_KEYS + 5) {
+            let ip = [10, 1 + (i >> 16) as u8, (i >> 8) as u8, i as u8];
+            engine.evaluate_at(&PacketView::new(&arp(2, real, ip)), &cat, now);
+        }
+        let hits = engine.evaluate_at(&PacketView::new(&arp(2, fake, gateway)), &cat, now);
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert_eq!(hits[0].monitor_id, "builtin-arp-spoof");
+        assert!(
+            hits[0].detail.contains("02:00:00:00:00:02"),
+            "{}",
+            hits[0].detail
+        );
+        let state = engine.state.lock().unwrap();
+        assert!(state.arp_bindings.len() <= MAX_KEYS);
+        assert!(state.arp_saturated > 0);
     }
 }

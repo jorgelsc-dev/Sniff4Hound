@@ -48,7 +48,7 @@ Con esta fase el runtime vuelve a guardar alertas. Con `persist_mode=alerts` (el
 ## Validación ejecutada
 
 - `cargo fmt --check` y `cargo clippy --all-targets -- -D warnings` no dan avisos.
-- `cargo test` pasa 126 tests unitarios y 20 de integración.
+- `cargo test` pasa 129 tests unitarios y 20 de integración.
 - Paridad con Python:
   - Las 29 465 filas del seed coinciden byte a byte con `builtin_monitor_seed_fields()` (SHA-256 `2992da26…8576`).
   - Los rulesets coinciden con su SHA-256 (`733eea42…ff86`).
@@ -56,7 +56,8 @@ Con esta fase el runtime vuelve a guardar alertas. Con `persist_mode=alerts` (el
   - El índice da los mismos hits que evaluar el catálogo entero.
   - El seed es idempotente y respeta lo que el operador activó o desactivó.
   - Las integradas son de solo lectura.
-  - Los detectores port scan, fuerza bruta, SYN flood y DNS flood funcionan, y el estado se mantiene acotado.
+  - Los detectores port scan, fuerza bruta, SYN flood, DNS flood y ARP spoof funcionan, y el estado se mantiene acotado, también con una sola fuente.
+  - Una petición desde el puerto 80 no se trata como respuesta, y un FIN suelto a un puerto con nombre casa con los criterios de flags.
   - En el pipeline, una alerta guarda el hex, `raw_packet` y `rule_hits_json`. Sin retención raw se guarda sin bytes. Bajo la severidad mínima, el paquete se descarta.
 - Test de integración `monitors_rulesets_and_alerts_over_http`:
   - Crear, buscar, paginar y borrar monitores, con `enabled` inválido → 400, id desconocido → 404 y `toggle` sin `enabled` → 400.
@@ -143,15 +144,77 @@ Validation (when fixed): cargo test --lib anomaly — 3 passed
 ```text
 Title: [medium] El estado de las anomalías de Python crecía sin límite
 Owner: Claude (fase 4b)
-Severity: medium — un flood desde IPs falsas llenaba memoria por clave
+Severity: medium — un flood desde IPs falsas llenaba memoria por clave; y, según la revisión de seguridad del commit, una sola fuente también: cada paquete añadía un evento a su ventana, y el port scan recorría todos los eventos en cada paquete (CPU cuadrática)
 Evidence:
 - rust/src/anomaly.rs `Windows` (MAX_KEYS = 50 000; poda las claves viejas y, si no basta, vacía y cuenta un reset)
-- test `disabled_or_absent_detectors_stay_quiet_and_state_is_bounded`
+- `Windows::record` guarda como mucho `threshold` eventos por clave; el port scan guarda un instante por puerto (`ScanSource`) y poda como mucho una vez por segundo
+- tests `disabled_or_absent_detectors_stay_quiet_and_state_is_bounded` y `one_source_cannot_grow_a_window` (10 000 SYN de una fuente: ventanas ≤ umbral, 1 puerto)
 Acceptance criteria:
-- el número de claves no pasa de MAX_KEYS (hecho)
+- el número de claves no pasa de MAX_KEYS y ninguna ventana pasa de su umbral (hecho)
 PR/commit: PR de la fase 4b
 Status: ready for review
-Validation (when fixed): cargo test --lib anomaly — 3 passed
+Validation (when fixed): cargo test --lib anomaly — 6 passed
+```
+
+```text
+Title: [medium] Llenar la tabla ARP con IPs falsas borraba las vinculaciones conocidas
+Owner: Claude (fase 4b)
+Severity: medium — con 50 000 IPs falsas el detector vaciaba `arp_bindings`, y un spoof del gateway justo después pasaba por primera vez visto (revisión de seguridad del commit)
+Evidence:
+- rust/src/anomaly.rs `arp_spoof`: con la tabla llena no aprende IPs nuevas, conserva las conocidas y cuenta `arp_saturated`
+- test `arp_spoof_reads_the_claimed_mac_and_keeps_its_baseline`
+Acceptance criteria:
+- tras saturar la tabla, un cambio de MAC del gateway da alerta (hecho)
+- seguimiento: exponer `arp_saturated` en las métricas
+PR/commit: PR de la fase 4b
+Status: ready for review
+Validation (when fixed): cargo test --lib anomaly — 6 passed
+```
+
+```text
+Title: [medium] El ARP spoof leía la MAC Ethernet y solo las respuestas
+Owner: Claude (fase 4b)
+Severity: medium — la caché ARP aprende la MAC del cuerpo ARP, también de las peticiones; un atacante que envía con su MAC Ethernet real pero reclama otra en el cuerpo, o que envenena con peticiones, no saltaba (revisión de seguridad del commit; igual en Python)
+Evidence:
+- rust/src/anomaly.rs `arp_spoof` usa `arp_sender_mac` (o `eth_src` si falta) y los opcodes 1 y 2
+- test `arp_spoof_reads_the_claimed_mac_and_keeps_its_baseline` (misma MAC Ethernet, distinta MAC en el cuerpo → alerta)
+- la discrepancia Ethernet/ARP ya la registra el historial como evento `mac_mismatch`
+Acceptance criteria:
+- un cambio de la MAC reclamada en el cuerpo ARP da alerta (hecho)
+PR/commit: PR de la fase 4b
+Status: ready for review
+Validation (when fixed): cargo test --lib anomaly — 6 passed
+```
+
+```text
+Title: [medium] Una petición enviada desde el puerto 80 se saltaba las firmas generadas
+Owner: Claude (fase 4b)
+Severity: medium — `is_http_response` daba por respuesta cualquier segmento con origen 80/8000/8008/8080/8081/8888 hacia otro puerto, y las firmas `builtin-signal-*` no se evalúan en respuestas; el puerto de origen lo elige el atacante (revisión de seguridad del commit; igual en Python)
+Evidence:
+- rust/src/rules.rs `is_http_response`: una carga que empieza por un método HTTP nunca es respuesta
+- test `a_request_from_port_80_is_not_a_response`
+Acceptance criteria:
+- `GET /admin` desde el puerto 80 pasa por las firmas generadas (hecho)
+- riesgo restante: una carga que no es HTTP enviada desde el puerto 80 sigue tratándose como cuerpo de respuesta (solo para las firmas generadas; los monitores curados sí la ven). Cerrarlo pide estado de flujo (quién envió el SYN)
+PR/commit: PR de la fase 4b
+Status: ready for review
+Validation (when fixed): cargo test --lib rules — 7 passed
+```
+
+```text
+Title: [medium] Los criterios de flags TCP no veían los puertos con nombre
+Owner: Claude (fase 4b)
+Severity: medium — Python exigía `proto == "tcp"`, así que los monitores NULL, FIN, XMAS, SYN+FIN, URG y «all flags» (critical/high) nunca saltaban contra 22, 80, 443… (revisión de seguridad del commit)
+Evidence:
+- rust/src/rules.rs `Matcher::matches` / `flags_need_ack`: sin ACK los criterios miran `transport`; con ACK conservan el ámbito de Python
+- test `rules_match_header_and_content`: un FIN suelto al 80 casa con `["FIN"]`; un FIN+ACK al 80 no casa con `["FIN,ACK"]`
+- 8 monitores usan flags: 6 sin ACK (ahora ven todos los puertos) y 2 con umbral y ACK (Maimon FIN+ACK ×20, RST sweep RST+ACK ×20), que con todos los puertos saltarían al navegar
+Acceptance criteria:
+- un escaneo FIN/NULL/XMAS a un puerto con nombre da alerta (hecho)
+- seguimiento: Maimon y RST sweep sobre todos los puertos, con estado de flujo para no contar los cierres normales
+PR/commit: PR de la fase 4b
+Status: ready for review
+Validation (when fixed): cargo test --lib rules — 7 passed
 ```
 
 ```text
