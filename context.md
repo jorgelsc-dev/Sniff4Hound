@@ -37,9 +37,9 @@ historial, en `5b40f96`). La reimplementación avanza por fases.
 - Código de seguridad nuevo en cada arranque, en `/var/lib/sniff4hound/security-code` (0640, grupo `sniff4hound`).
 - Las versiones `next` son `1.0.0~next.<fecha>` (más que cualquier 0.x de Python y menos que 1.0.0). `stable` empieza en `v1.0.0`.
 - Un `.deb` no puede pasar de 99 MB: Pages no admite archivos de más de 100 MB. Por eso el escritorio va en un paquete aparte.
+- Clave de firma APT: huella `66CB567A…8F10E9` (ed25519, caduca el 2031-12-23), en el secret `APT_SIGNING_KEY` del entorno `apt-signing` (solo `main`). La copia de respaldo y el certificado de revocación están fuera del repo, en `~/.local/share/sniff4hound-apt-signing/` de la máquina del mantenedor.
 - Repo APT en Pages, regenerado en cada despliegue a partir de las GitHub Releases (`next-*` prerelease, `v*` estable). Lo firma el job `apt`, aislado y sin npm ni pip, con el secret del entorno `apt-signing`.
 
 ## Pendientes
-- Crear el secret `APT_SIGNING_KEY` en el entorno `apt-signing`, limitado a `main` (ver `docs/install.md`). Sin él, docs-pages no publica `/apt` ni `install.sh`.
 - Fase 2c: exportación y logs. 3b: decoders de aplicación, feeds en tiempo real y `/ws/`. Fases 4–6: monitores e historial DNS/ARP, honeypot y móvil, y paridad (v1.0.0 en stable).
 - `install.sh` está probado en contenedores Debian 13 y Ubuntu 24.04 con systemd (`docs/qa/install-e2e-2026-12-24.md`). Falta probarlo en una VM con escritorio real y en una interfaz física.
