@@ -54,7 +54,7 @@ Ajustes.
     - `source=bad` y `level=TRACE` dan 400.
   - `realtime_commands_answer_on_the_stream`: un `get` de `/api/charts/analytics` da 501 y uno de `/nope` da 404.
 - Runtime release con la consola en Electron (CDP):
-  - Ajustes → Logs mostró la configuración. El cambio a DEBUG se guardó, y «Actualizar» listó el seed del catálogo, la URL y la CA desde `logs/web.ndjson` (modo 0640).
+  - Ajustes → Logs mostró la configuración. El cambio a DEBUG se guardó, y «Actualizar» listó el seed del catálogo y la URL desde `logs/web.ndjson` (modo 0640).
   - Investigar → «Exportar indicadores» → Alertas (CSV) descargó el archivo.
   - `/api/export/flows?format=csv` respondió `text/csv; charset=utf-8` con `filename="sniff4hound-flows-20261224T223220+0000.csv"`.
   - El código de seguridad no aparece en el log, solo la ruta de su archivo.
@@ -119,14 +119,14 @@ Validation (when fixed): cargo test --lib export — csv_is_rfc4180_and_formula_
 ```
 
 ```text
-Title: [low] CodeQL rust/cleartext-logging: la ruta del código de seguridad llegaba al log de archivo
+Title: [low] CodeQL rust/cleartext-logging: las rutas de la CA y del código de seguridad llegaban al log de archivo
 Owner: Claude (fase 2c)
-Severity: low — solo la ruta del archivo, no el código; pero el log de archivo se lee por /api/logs/tail
+Severity: low — solo rutas, no el código ni la clave (la CA es pública en /publicca); pero el log de archivo se lee por /api/logs/tail
 Evidence:
-- CodeQL alerta 25 en el PR 440: rust/src/logs.rs:387, origen `config.security_code_path().display()` en rust/src/main.rs `serve`
+- CodeQL alerta 25 en el PR 440: rust/src/logs.rs:387, con origen en `config.security_code_path().display()` y después en `ca_files(..).cert.display()` (SARIF del análisis de df0d33b, main.rs:114), ambos en rust/src/main.rs `serve`
 Acceptance criteria:
-- ese mensaje solo va a stderr, como antes de la fase 2c; CodeQL no abre alertas nuevas en logs.rs (hecho)
-- seguimiento del dueño: las alertas 21, 22 y 24 de main.rs (ruta en stderr, salida de `sniff4hound code` y errores de la CLI) son por diseño; descartarlas con su motivo en code scanning
+- esos dos mensajes solo van a stderr, como antes de la fase 2c; CodeQL no abre alertas nuevas en logs.rs (hecho)
+- seguimiento del dueño: las alertas 21, 22 y 24 de main.rs (ruta de la CA en stderr, salida de `sniff4hound code` y errores de la CLI), ya abiertas en main, son por diseño; descartarlas con su motivo en code scanning
 PR/commit: https://github.com/jorgelsc-dev/Sniff4Hound/pull/440
 Status: ready for review
 Validation (when fixed): gh pr checks 440 — CodeQL

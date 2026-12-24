@@ -109,13 +109,13 @@ fn serve(config: Config) -> Result<(), String> {
         .map_err(|e| format!("no se pudo escuchar en {addr}: {e}"))?;
     server.install_signal_handlers();
     sniff4hound::log_info!("runtime Rust {} en {}", api::VERSION, config.base_url());
-    sniff4hound::log_info!(
-        "CA local: {}",
+    // The CA and security-code locations go only to stderr (the journal):
+    // the file log is readable through /api/logs/tail.
+    eprintln!(
+        "[sniff4hound] CA local: {}",
         tls_store::ca_files(&config.tls_dir()).cert.display()
     );
     if config.require_auth && config.security_code.is_none() {
-        // Only on stderr: the file log is readable through /api/logs/tail,
-        // and the code's location has no place there.
         eprintln!(
             "[sniff4hound] código de seguridad en {}",
             config.security_code_path().display()
