@@ -10,7 +10,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 use wsbuilder::crypto::random_bytes;
@@ -25,6 +25,27 @@ pub const QUEUE_LIMIT: usize = 1000;
 /// RFC 6455 "try again later": dropped for not keeping up.
 pub const SLOW_CONSUMER_CLOSE_CODE: u16 = 1013;
 pub const GOING_AWAY_CLOSE_CODE: u16 = 1001;
+/// Undelivered events past which a periodic snapshot is skipped: the next
+/// one replaces it anyway, so a slow reader is not buried in stale frames.
+pub const SNAPSHOT_BACKLOG: usize = 4;
+/// How often the pusher looks for due subscriptions.
+pub const PUSH_TICK: Duration = Duration::from_millis(500);
+
+/// A periodic feed on one session (Python `hub.subscribe_snapshot`).
+#[derive(Clone, Debug)]
+pub struct Subscription {
+    pub feed: String,
+    pub params: Json,
+    pub interval: Duration,
+    /// `subscribe_protocol_snapshot` on the main channel: delivered as
+    /// `protocol_snapshot`, not the `feed_data` envelope.
+    pub legacy: bool,
+}
+
+struct Scheduled {
+    subscription: Subscription,
+    due: Instant,
+}
 
 /// URL-safe random token (Python `secrets.token_urlsafe(24)`).
 pub fn random_token() -> String {
@@ -54,6 +75,9 @@ pub struct Session {
     pub client: IpAddr,
     queue: Mutex<Queue>,
     ready: Condvar,
+    subscription: Mutex<Option<Scheduled>>,
+    /// A `?feed=` stream: it carries its feed only, not the broadcasts.
+    feed_only: AtomicBool,
 }
 
 impl Session {
@@ -67,7 +91,45 @@ impl Session {
                 close_code: 1000,
             }),
             ready: Condvar::new(),
+            subscription: Mutex::new(None),
+            feed_only: AtomicBool::new(false),
         }
+    }
+
+    pub fn set_feed_only(&self) {
+        self.feed_only.store(true, Ordering::SeqCst);
+    }
+
+    pub fn is_feed_only(&self) -> bool {
+        self.feed_only.load(Ordering::SeqCst)
+    }
+
+    /// Replaces any previous subscription; the first delivery is due now.
+    pub fn subscribe(&self, subscription: Subscription) {
+        *self.subscription.lock().unwrap_or_else(|e| e.into_inner()) = Some(Scheduled {
+            subscription,
+            due: Instant::now(),
+        });
+    }
+
+    pub fn unsubscribe(&self) {
+        *self.subscription.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    /// The subscription if due at `now`, advancing its next due time.
+    fn take_due(&self, now: Instant) -> Option<Subscription> {
+        let mut slot = self.subscription.lock().unwrap_or_else(|e| e.into_inner());
+        let scheduled = slot.as_mut()?;
+        if scheduled.due > now {
+            return None;
+        }
+        scheduled.due = now + scheduled.subscription.interval;
+        Some(scheduled.subscription.clone())
+    }
+
+    /// Events queued and not yet read by the client.
+    pub fn pending(&self) -> usize {
+        self.lock().events.len()
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Queue> {
@@ -138,6 +200,7 @@ pub struct Hub {
     sessions: Mutex<HashMap<String, Arc<Session>>>,
     tickets: Mutex<HashMap<String, Ticket>>,
     closing: AtomicBool,
+    pusher: OnceLock<()>,
 }
 
 impl Hub {
@@ -207,17 +270,69 @@ impl Hub {
             .len()
     }
 
-    /// Sends `message` to every client; the slow ones are dropped.
-    pub fn broadcast(&self, message: &Json) {
-        let text = message.dump();
-        let sessions: Vec<Arc<Session>> = self
-            .sessions
+    fn all_sessions(&self) -> Vec<Arc<Session>> {
+        self.sessions
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .values()
             .cloned()
-            .collect();
-        for session in sessions {
+            .collect()
+    }
+
+    /// Every subscription whose interval has elapsed, its due time advanced
+    /// under the session's lock so a slow push cannot pick it up twice.
+    pub fn due_subscriptions(&self, now: Instant) -> Vec<(Arc<Session>, Subscription)> {
+        self.all_sessions()
+            .into_iter()
+            .filter(|s| !s.is_closed())
+            .filter_map(|s| s.take_due(now).map(|sub| (s, sub)))
+            .collect()
+    }
+
+    /// Starts, once, the thread that delivers due subscriptions: one at a
+    /// time, so open views cannot multiply the aggregate queries. It ends
+    /// when the hub is dropped or shut down.
+    pub fn ensure_pusher<F>(self: &Arc<Self>, build: F)
+    where
+        F: Fn(&Subscription) -> Json + Send + 'static,
+    {
+        let weak: Weak<Hub> = Arc::downgrade(self);
+        self.pusher.get_or_init(move || {
+            std::thread::Builder::new()
+                .name("feed-pusher".into())
+                .spawn(move || loop {
+                    std::thread::sleep(PUSH_TICK);
+                    let Some(hub) = weak.upgrade() else { return };
+                    if hub.closing.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    hub.push_due(Instant::now(), &build);
+                })
+                .expect("spawn feed pusher");
+        });
+    }
+
+    /// One pass of the pusher (public for tests).
+    pub fn push_due(&self, now: Instant, build: &dyn Fn(&Subscription) -> Json) {
+        for (session, subscription) in self.due_subscriptions(now) {
+            if self.closing.load(Ordering::SeqCst) {
+                return;
+            }
+            if session.pending() >= SNAPSHOT_BACKLOG {
+                continue;
+            }
+            if !session.send(&build(&subscription)) {
+                self.unregister(&session.id);
+            }
+        }
+    }
+
+    /// Sends `message` to every client but the feed streams; the slow ones
+    /// are dropped.
+    pub fn broadcast(&self, message: &Json) {
+        let text = message.dump();
+        let sessions = self.all_sessions();
+        for session in sessions.into_iter().filter(|s| !s.is_feed_only()) {
             if !session.send_text(text.clone()) {
                 self.unregister(&session.id);
             }
@@ -371,6 +486,41 @@ mod tests {
         assert!(stream.next().is_none());
         drop(stream);
         assert_eq!(hub.client_count(), 0);
+    }
+
+    #[test]
+    fn subscriptions_are_due_on_their_interval() {
+        let hub = Hub::new();
+        let feed = hub.register(ip());
+        feed.set_feed_only();
+        feed.subscribe(Subscription {
+            feed: "ports".into(),
+            params: obj! {},
+            interval: Duration::from_secs(2),
+            legacy: false,
+        });
+        let main = hub.register(ip());
+        let now = Instant::now();
+        let build = |s: &Subscription| obj! { "type" => "feed_data", "feed" => s.feed.as_str() };
+        hub.push_due(now, &build);
+        assert_eq!(feed.pending(), 1);
+        hub.push_due(now + Duration::from_secs(1), &build);
+        assert_eq!(feed.pending(), 1, "not due again before its interval");
+        hub.push_due(now + Duration::from_secs(3), &build);
+        assert_eq!(feed.pending(), 2);
+        // A reader that stopped reading is skipped, not buried.
+        for step in 4..20 {
+            hub.push_due(now + Duration::from_secs(step * 2), &build);
+        }
+        assert_eq!(feed.pending(), SNAPSHOT_BACKLOG);
+        // Broadcasts reach the main channel only.
+        hub.broadcast(&obj! { "type" => "packet" });
+        assert_eq!(main.pending(), 1);
+        assert_eq!(feed.pending(), SNAPSHOT_BACKLOG);
+        feed.unsubscribe();
+        assert!(hub
+            .due_subscriptions(now + Duration::from_secs(999))
+            .is_empty());
     }
 
     #[test]

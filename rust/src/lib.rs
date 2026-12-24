@@ -5,12 +5,16 @@
 //! see `docs/rust-migration.md` for progress.
 
 pub mod api;
+pub mod appdecode;
 pub mod auth;
 pub mod capture;
 pub mod config;
 pub mod decode;
 pub mod error;
+pub mod facets;
+pub mod feeds;
 pub mod fsutil;
+pub mod listings;
 pub mod lists;
 pub mod netutil;
 pub mod packets;

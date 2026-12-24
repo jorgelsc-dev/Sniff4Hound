@@ -10,12 +10,13 @@ use crate::auth::{self, request_token, Auth, Decision};
 use crate::error::{
     coerce_bool, error_response, invalid, read_json_body, required_bool, text_field, ApiResult,
 };
+use crate::listings::{self, Filter};
 use crate::lists::{self, ListKind};
 use crate::realtime::{self, Hub, Session};
 use crate::runtime::{Runtime, ENGINES};
 use crate::store::{self, utc_now, Store, DETECTION_IP_SCOPES};
 use crate::web::{secure, WebRoot};
-use crate::{retention, settings};
+use crate::{feeds, retention, settings};
 
 /// Package version: the Debian version when built by packaging/deb/build.sh.
 pub const VERSION: &str = match option_env!("SNIFF4HOUND_BUILD_VERSION") {
@@ -144,7 +145,31 @@ pub const PORTED_ENDPOINTS: &[(&str, &str, &str)] = &[
     (
         "GET",
         "/realtime/stream",
-        "Server-sent events: packets, stats and runtime changes.",
+        "Server-sent events: packets, stats and runtime changes; ?feed=<name> streams one data feed.",
+    ),
+    (
+        "GET",
+        "/ports/",
+        "Captured packets as port rows (?proto, mode, interface, search, since, limit, offset).",
+    ),
+    (
+        "GET",
+        "/banners/",
+        "Captured application payloads (banners) with their packet context.",
+    ),
+    ("GET", "/tags/", "Tags harvested from captured packets."),
+    ("GET", "/targets/", "Capture sessions."),
+    ("GET", "/api/domains/", "Observed domain names."),
+    ("GET", "/api/paths/", "Observed HTTP request paths."),
+    (
+        "GET",
+        "/api/intel/ips/",
+        "Observed addresses by scope; X-Scope-Counts carries the breakdown.",
+    ),
+    (
+        "GET",
+        "/api/protocols/snapshot/",
+        "One protocol slice: totals, per-protocol facets, timeline and rows.",
     ),
     (
         "POST",
@@ -652,6 +677,14 @@ fn dispatch_action(s: &State, r: &Request, session: &Session, data: &Json) {
             reply.set("generated_at", utc_now());
             reply
         }
+        "subscribe_protocol_snapshot" => {
+            subscribe_protocol_snapshot(s, session, data);
+            return;
+        }
+        "unsubscribe_protocol_snapshot" => {
+            session.unsubscribe();
+            obj! { "type" => "protocol_snapshot_unsubscribed", "generated_at" => utc_now() }
+        }
         "" => return,
         other => obj! {
             "type" => "unsupported_action",
@@ -661,6 +694,76 @@ fn dispatch_action(s: &State, r: &Request, session: &Session, data: &Json) {
         },
     };
     session.send(&reply);
+}
+
+/// Starts the shared pusher thread (once) on this runtime's store.
+fn ensure_pusher(s: &State) {
+    let store = s.store.clone();
+    s.hub
+        .ensure_pusher(move |subscription| feeds::payload(&store, subscription));
+}
+
+/// The legacy `subscribe_protocol_snapshot` action of the main channel.
+/// The reply goes out before the first snapshot can.
+fn subscribe_protocol_snapshot(s: &State, session: &Session, data: &Json) {
+    let fields: Vec<(&str, String)> = ["proto", "mode", "interface", "search", "since", "limit"]
+        .iter()
+        .map(|key| (*key, text_field(data, key)))
+        .collect();
+    let params = feeds::params_from(|key| {
+        fields
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, v)| v.as_str())
+    });
+    let params = match params {
+        Ok(params) => params,
+        Err(err) => {
+            session.send(&obj! {
+                "type" => "protocol_snapshot_error",
+                "feed" => "protocols",
+                "message" => match err {
+                    crate::error::ApiError::Invalid(m) => m,
+                    _ => "invalid subscription".into(),
+                },
+                "generated_at" => utc_now(),
+            });
+            return;
+        }
+    };
+    let seconds = data
+        .get("interval")
+        .and_then(|v| {
+            v.as_f64()
+                .or_else(|| v.as_str().and_then(|t| t.trim().parse().ok()))
+        })
+        .filter(|v| v.is_finite())
+        .unwrap_or(feeds::DEFAULT_INTERVAL.as_secs_f64())
+        .clamp(
+            feeds::MIN_INTERVAL.as_secs_f64(),
+            feeds::MAX_INTERVAL.as_secs_f64(),
+        );
+    let proto = params
+        .get("proto")
+        .and_then(Json::as_str)
+        .filter(|p| !p.is_empty())
+        .unwrap_or("all")
+        .to_string();
+    let limit = params.get("limit").and_then(Json::as_i64).unwrap_or(250);
+    session.send(&obj! {
+        "type" => "protocol_snapshot_subscribed",
+        "protocol" => proto,
+        "interval" => seconds,
+        "limit" => limit,
+        "generated_at" => utc_now(),
+    });
+    session.subscribe(realtime::Subscription {
+        feed: "protocols".into(),
+        params,
+        interval: std::time::Duration::from_secs_f64(seconds),
+        legacy: true,
+    });
+    ensure_pusher(s);
 }
 
 fn stream_headers(response: Response) -> Response {
@@ -695,9 +798,9 @@ fn realtime_stream(s: &State, r: &Request) -> Response {
             "text/event-stream",
         ));
     }
-    let feed = r.query_param("feed").unwrap_or("").trim();
+    let feed = r.query_param("feed").unwrap_or("").trim().trim_matches('/');
     if !feed.is_empty() {
-        return Response::json(&obj! { "error" => format!("unknown feed '{feed}'") }).status(404);
+        return feed_stream(s, r, ip, feed);
     }
     let session = s.hub.register(ip);
     session.send(&obj! {
@@ -707,6 +810,232 @@ fn realtime_stream(s: &State, r: &Request) -> Response {
     });
     let stream = realtime::Stream::new(Arc::clone(&s.hub), session);
     stream_headers(Response::stream(stream, "text/event-stream"))
+}
+
+/// `?feed=<name>`: a stream that carries only that feed, at its interval.
+fn feed_stream(s: &State, r: &Request, ip: std::net::IpAddr, feed: &str) -> Response {
+    if feeds::DEFERRED_FEEDS.contains(&feed) {
+        return error_response(
+            501,
+            "not_implemented",
+            &format!("El feed '{feed}' aún no se ha migrado al runtime Rust"),
+        );
+    }
+    if !feeds::FEEDS.contains(&feed) {
+        return Response::json(&obj! { "error" => format!("unknown feed '{feed}'") }).status(404);
+    }
+    let params = match feeds::params_from(|key| r.query_param(key)) {
+        Ok(params) => params,
+        Err(err) => return err.into_response(),
+    };
+    let interval = feeds::refresh(r.query_param("refresh"));
+    let session = s.hub.register(ip);
+    session.set_feed_only();
+    // Echoes what was accepted: refresh and limit are clamped, and a client
+    // asking for refresh=1 has to see it will be served at the floor.
+    session.send(&obj! {
+        "type" => "feed_subscribed",
+        "feed" => feed,
+        "params" => params.clone(),
+        "refresh_ms" => interval.as_millis() as i64,
+        "generated_at" => utc_now(),
+    });
+    session.subscribe(realtime::Subscription {
+        feed: feed.to_string(),
+        params,
+        interval,
+        legacy: false,
+    });
+    ensure_pusher(s);
+    let stream = realtime::Stream::new(Arc::clone(&s.hub), session);
+    stream_headers(Response::stream(stream, "text/event-stream"))
+}
+
+/// Bare-array listing with its pagination facts in headers (Python
+/// `_listing_response`): clients index into the array.
+fn listing_response(rows: Vec<Json>, total: i64, offset: i64) -> Response {
+    let returned = rows.len() as i64;
+    let total = total.max(offset + returned);
+    let mut body = Json::array();
+    for row in rows {
+        body.push(row);
+    }
+    Response::json(&body)
+        .header("X-Total-Available", &total.to_string())
+        .header("X-Returned", &returned.to_string())
+        .header(
+            "X-Truncated",
+            if offset + returned < total {
+                "true"
+            } else {
+                "false"
+            },
+        )
+}
+
+/// The listing filter of a request; `fixed_proto` for `/ports/tcp/` and kin.
+fn request_filter(
+    r: &Request,
+    default_limit: i64,
+    fixed_proto: Option<&str>,
+) -> Result<Filter, crate::error::ApiError> {
+    let text = |key: &str| r.query_param(key).unwrap_or("").trim().to_string();
+    Ok(Filter {
+        proto: match fixed_proto {
+            Some(proto) => proto.to_string(),
+            None => listings::proto_filter(&text("proto")),
+        },
+        mode: text("mode").to_lowercase(),
+        interface: text("interface"),
+        search: text("search"),
+        since: listings::parse_since_window(&text("since"))?,
+        scope: text("scope"),
+        ip: text("ip"),
+        limit: listings::parse_limit(
+            r.query_param("limit"),
+            default_limit,
+            listings::API_MAX_LIMIT,
+        )?,
+        offset: listings::parse_offset(r.query_param("offset"))?,
+    })
+}
+
+fn listing_route<F>(
+    state: &Arc<State>,
+    handler: F,
+) -> impl Fn(&Request) -> Response + Send + Sync + 'static
+where
+    F: Fn(&State, &Request) -> Result<Response, crate::error::ApiError> + Send + Sync + 'static,
+{
+    guarded(state, move |s, r| match handler(s, r) {
+        Ok(response) => response,
+        Err(err) => err.into_response(),
+    })
+}
+
+fn register_listing_routes(app: &mut App, state: &Arc<State>) {
+    for (path, proto) in [
+        ("/ports/", None),
+        ("/ports/tcp/", Some("tcp")),
+        ("/ports/udp/", Some("udp")),
+        ("/ports/icmp/", Some("icmp")),
+        ("/ports/sctp/", Some("sctp")),
+    ] {
+        app.api_methods(
+            path,
+            &["GET"],
+            listing_route(state, move |s, r| {
+                let f = request_filter(r, 250, proto)?;
+                let rows = listings::list_packets(&s.store, &f)?;
+                let total = listings::count_packets(&s.store, &f)?;
+                Ok(listing_response(
+                    rows.iter().map(listings::port_row).collect(),
+                    total,
+                    f.offset,
+                ))
+            }),
+        );
+    }
+    app.api_methods(
+        "/banners/",
+        &["GET"],
+        listing_route(state, |s, r| {
+            let f = request_filter(r, 250, None)?;
+            let rows = listings::list_payloads(&s.store, &f)?;
+            let total = listings::count_payloads(&s.store, &f)?;
+            Ok(listing_response(
+                rows.iter().map(listings::banner_row).collect(),
+                total,
+                f.offset,
+            ))
+        }),
+    );
+    for (path, proto) in [
+        ("/tags/", None),
+        ("/tags/tcp/", Some("tcp")),
+        ("/tags/udp/", Some("udp")),
+        ("/tags/icmp/", Some("icmp")),
+        ("/tags/sctp/", Some("sctp")),
+    ] {
+        app.api_methods(
+            path,
+            &["GET"],
+            listing_route(state, move |s, r| {
+                let f = request_filter(r, 400, proto)?;
+                let rows = listings::list_tags(&s.store, &f)?;
+                let total = listings::count_tags(&s.store, &f)?;
+                Ok(listing_response(
+                    rows.iter().map(listings::tag_row).collect(),
+                    total,
+                    f.offset,
+                ))
+            }),
+        );
+    }
+    app.api_methods(
+        "/targets/",
+        &["GET"],
+        listing_route(state, |s, r| {
+            let f = request_filter(r, 200, None)?;
+            let rows = listings::list_sessions(&s.store, &f)?;
+            let total = listings::count_sessions(&s.store, &f)?;
+            Ok(listing_response(
+                rows.iter().map(listings::session_row).collect(),
+                total,
+                f.offset,
+            ))
+        }),
+    );
+    app.api_methods(
+        "/api/domains/",
+        &["GET"],
+        listing_route(state, |s, r| {
+            let f = request_filter(r, 200, None)?;
+            let rows = listings::list_domains(&s.store, &f)?;
+            Ok(listing_response(
+                rows,
+                listings::count_domains(&s.store, &f)?,
+                f.offset,
+            ))
+        }),
+    );
+    app.api_methods(
+        "/api/paths/",
+        &["GET"],
+        listing_route(state, |s, r| {
+            let f = request_filter(r, 200, None)?;
+            let rows = listings::list_paths(&s.store, &f)?;
+            Ok(listing_response(
+                rows,
+                listings::count_paths(&s.store, &f)?,
+                f.offset,
+            ))
+        }),
+    );
+    app.api_methods(
+        "/api/intel/ips/",
+        &["GET"],
+        listing_route(state, |s, r| {
+            let f = request_filter(r, 200, None)?;
+            let rows = listings::list_ip_catalog(&s.store, &f)?;
+            let total = listings::count_ip_catalog(&s.store, &f)?;
+            // Always the breakdown without the scope filter: the chips must
+            // keep showing what the other scopes hold.
+            let counts = listings::ip_catalog_scope_counts(&s.store, &f)?;
+            Ok(listing_response(rows, total, f.offset).header("X-Scope-Counts", &counts.dump()))
+        }),
+    );
+    app.api_methods(
+        "/api/protocols/snapshot/",
+        &["GET"],
+        listing_route(state, |s, r| {
+            let f = Filter {
+                offset: 0,
+                ..request_filter(r, 250, None)?
+            };
+            Ok(Response::json(&listings::protocol_snapshot(&s.store, &f)?))
+        }),
+    );
 }
 
 fn register_runtime_routes(app: &mut App, state: &Arc<State>) {
@@ -830,6 +1159,7 @@ pub fn register(app: &mut App, state: &Arc<State>) {
     );
 
     register_store_routes(app, state);
+    register_listing_routes(app, state);
 
     let fallback_state = Arc::clone(state);
     app.fallback(move |request: &Request| {

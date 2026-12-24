@@ -4,9 +4,10 @@
 //! line and Host, and the TLS SNI. A packet keeps the field names of the
 //! `packets` table so it is persisted and broadcast unchanged.
 //!
-//! Application decoders beyond DNS/HTTP/TLS (DHCP, SNMP, Modbus, MQTT...)
-//! are not ported yet: those packets are named by port, like the Python
-//! `classify_tcp`/`classify_udp`, without their extra fields.
+//! Application payloads are decoded by [`crate::appdecode`]: the parsers
+//! that claim a packet by port (DHCP, NBNS, SNMP, Syslog, TFTP, RADIUS,
+//! Modbus, DNP3, MQTT) and, for whatever `classify_tcp`/`classify_udp`
+//! names, the content decoders (TLS, SSH, HTTP, NTP, SMB, LDAP, LLDP...).
 
 use std::collections::HashSet;
 use std::net::{Ipv4Addr, Ipv6Addr};
@@ -14,6 +15,7 @@ use std::sync::Mutex;
 
 use wsbuilder::{obj, Json};
 
+use crate::appdecode::{self, Fields, DETAIL_KEYS};
 use crate::text::{
     bytes_to_text_preview, hex_preview, is_printable_payload, HEX_PREVIEW_BYTES,
     PAYLOAD_TEXT_MAX_CHARS,
@@ -103,6 +105,27 @@ impl Packet {
         match self.details.iter_mut().find(|(k, _)| *k == key) {
             Some(slot) => slot.1 = value,
             None => self.details.push((key, value)),
+        }
+    }
+
+    /// Merge a decoder's fields (Python `_apply_app_decoder`): columns are
+    /// overwritten, `DETAIL_KEYS` extras stored, empty values skipped.
+    fn apply_fields(&mut self, fields: Fields) {
+        for (key, value) in fields {
+            if value.is_empty() {
+                continue;
+            }
+            match key {
+                "proto" => self.proto = value,
+                "summary" => self.summary = value,
+                "banner_text" => self.banner_text = value,
+                "payload_text" => self.payload_text = value,
+                "http_method" => self.http_method = value,
+                "http_path" => self.http_path = value,
+                "http_host" => self.http_host = value,
+                _ if DETAIL_KEYS.contains(&key) => self.set_detail(key, value),
+                _ => {}
+            }
         }
     }
 
@@ -917,6 +940,9 @@ impl Decoder {
                         packet.eth_src,
                         payload.len()
                     );
+                    if let Some(fields) = appdecode::decode(named, payload) {
+                        packet.apply_fields(fields);
+                    }
                 }
                 packet.payload_text = self.interpret(&mut packet, payload);
                 packet.banner_text = packet.payload_text.clone();
@@ -1216,6 +1242,9 @@ impl Decoder {
                     packet.eth_src,
                     body.len()
                 );
+                if let Some(fields) = appdecode::decode(named, body) {
+                    packet.apply_fields(fields);
+                }
             }
             packet.payload_text = self.interpret(packet, body);
             packet.banner_text = packet.payload_text.clone();
@@ -1297,6 +1326,20 @@ impl Decoder {
                 return;
             }
         }
+        let either = |port: i64| packet.src_port == port || packet.dst_port == port;
+        let claimed = if either(502) && payload.len() >= 8 {
+            Some(appdecode::parse_modbus(payload))
+        } else if either(20000) && payload.starts_with(appdecode::DNP3_START) {
+            Some(appdecode::parse_dnp3(payload))
+        } else if either(1883) && !payload.is_empty() {
+            Some(appdecode::parse_mqtt(payload))
+        } else {
+            None
+        };
+        if let Some(fields) = claimed {
+            packet.apply_fields(fields);
+            return;
+        }
         packet.payload_text = self.interpret(packet, payload);
         packet.banner_text = if packet.payload_text.is_empty() {
             self.tcp_banner(packet, payload)
@@ -1324,6 +1367,9 @@ impl Decoder {
         let app = classify_tcp(packet.src_port, packet.dst_port, payload);
         if !app.is_empty() {
             packet.proto = app.into();
+            if let Some(fields) = appdecode::decode(app, payload) {
+                packet.apply_fields(fields);
+            }
         }
         let (method, path, host) = extract_http_request(&packet.payload_text);
         if !method.is_empty() {
@@ -1406,22 +1452,48 @@ impl Decoder {
             packet.hop_limit = 64;
         }
         let either = |port: i64| packet.src_port == port || packet.dst_port == port;
-        let dns = [
-            (53, "dns", "DNS"),
-            (5353, "mdns", "mDNS"),
-            (5355, "llmnr", "LLMNR"),
-        ]
-        .into_iter()
-        .find(|(port, _, _)| either(*port));
-        if let Some((_, proto, prefix)) = dns {
+        // Same order as the Python `_parse_udp` chain: the first port wins.
+        let dns = |packet: &mut Packet, proto: &str, prefix: &str| {
             packet.proto = proto.into();
             let msg = parse_dns_message(payload);
             self.apply_dns(packet, &msg, prefix, proto);
+        };
+        let claimed: Option<Fields> = if either(53) {
+            dns(packet, "dns", "DNS");
+            return;
+        } else if either(67) || either(68) {
+            Some(appdecode::parse_dhcp(payload))
+        } else if either(5353) {
+            dns(packet, "mdns", "mDNS");
+            return;
+        } else if either(5355) {
+            dns(packet, "llmnr", "LLMNR");
+            return;
+        } else if either(137) {
+            Some(appdecode::parse_nbns(payload))
+        } else if either(161) || either(162) {
+            Some(appdecode::parse_snmp(payload))
+        } else if either(514) {
+            Some(appdecode::parse_syslog(payload))
+        } else if either(69) {
+            Some(appdecode::parse_tftp(payload))
+        } else if either(1812) || either(1813) {
+            Some(appdecode::parse_radius(payload))
+        } else if either(20000) && payload.starts_with(appdecode::DNP3_START) {
+            Some(appdecode::parse_dnp3(payload))
+        } else {
+            None
+        };
+        if let Some(fields) = claimed {
+            packet.apply_fields(fields);
             return;
         }
         let app = classify_udp(packet.src_port, packet.dst_port, payload);
         if !app.is_empty() {
             packet.proto = app.into();
+            if let Some(fields) = appdecode::decode(app, payload) {
+                packet.apply_fields(fields);
+            }
         }
     }
 
@@ -1935,7 +2007,9 @@ pub mod tests {
         assert_eq!(p.state, "open");
         assert_eq!(p.eth_src, "aa:bb:cc:dd:ee:ff");
         assert_eq!(p.flow_key, "http|10.0.0.2:51000|93.184.216.34:80");
-        assert!(p.summary.starts_with("GET /admin"));
+        // The HTTP decoder names the request line (Python `decode_http`).
+        assert!(p.summary.starts_with("HTTP GET /admin"), "{}", p.summary);
+        assert_eq!(p.detail("http_user_agent"), Some("t"));
     }
 
     #[test]
@@ -2125,5 +2199,69 @@ pub mod tests {
         );
         assert_eq!(extract_http_request("GET /x HTTP/2").0, "");
         assert_eq!(extract_http_request("hello world").0, "");
+    }
+
+    #[test]
+    fn application_parsers_claim_their_ports() {
+        let d = decoder();
+        let mut dhcp = vec![0u8; 236];
+        dhcp.extend([0x63, 0x82, 0x53, 0x63, 53, 1, 3, 12, 2, b'p', b'c', 0xff]);
+        let p = d
+            .parse(&udp_frame(68, 67, &dhcp), LinkType::Ethernet, "eth0", "now")
+            .unwrap();
+        assert_eq!(p.proto, "dhcp");
+        assert_eq!(p.transport, "udp");
+        assert_eq!(p.summary, "DHCP REQUEST host=pc");
+        assert_eq!(p.detail("dhcp_hostname"), Some("pc"));
+        assert_eq!(
+            p.details_json()
+                .get("dhcp_msg_type")
+                .and_then(|v| v.as_str()),
+            Some("REQUEST")
+        );
+
+        let modbus = [0, 1, 0, 0, 0, 6, 1, 6, 0, 1, 0, 3];
+        let p = d
+            .parse(
+                &tcp_frame(51000, 502, 0x18, &modbus),
+                LinkType::Ethernet,
+                "eth0",
+                "now",
+            )
+            .unwrap();
+        assert_eq!(p.proto, "modbus");
+        assert_eq!(p.detail("modbus_is_write"), Some("yes"));
+        assert_eq!(p.payload_text, p.summary);
+
+        let ntp = [0x17, 0, 3, 0x2a, 0, 0, 0, 0];
+        let p = d
+            .parse(
+                &udp_frame(51000, 123, &ntp),
+                LinkType::Ethernet,
+                "eth0",
+                "now",
+            )
+            .unwrap();
+        assert_eq!(p.proto, "ntp");
+        assert_eq!(
+            p.summary,
+            "NTP private/monlist request (amplification vector)"
+        );
+        assert_eq!(p.detail("ntp_amplification_candidate"), Some("yes"));
+    }
+
+    #[test]
+    fn ssh_banner_is_decoded_on_any_port() {
+        let p = decoder()
+            .parse(
+                &tcp_frame(2222, 51000, 0x18, b"SSH-2.0-OpenSSH_9.6\r\n"),
+                LinkType::Ethernet,
+                "eth0",
+                "now",
+            )
+            .unwrap();
+        assert_eq!(p.proto, "ssh");
+        assert_eq!(p.summary, "SSH SSH-2.0-OpenSSH_9.6");
+        assert_eq!(p.detail("ssh_software"), Some("OpenSSH_9.6"));
     }
 }

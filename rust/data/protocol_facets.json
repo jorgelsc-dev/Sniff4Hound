@@ -1,0 +1,3146 @@
+{
+ "known_protocols": [
+  "tcp",
+  "udp",
+  "sctp",
+  "icmp",
+  "icmpv6",
+  "arp",
+  "rarp",
+  "ipv6",
+  "igmp",
+  "gre",
+  "esp",
+  "ah",
+  "dhcp",
+  "mdns",
+  "llmnr",
+  "nbns",
+  "modbus",
+  "dnp3",
+  "snmp",
+  "syslog",
+  "tftp",
+  "radius",
+  "mqtt",
+  "stp",
+  "llc",
+  "llc-snap",
+  "amqp",
+  "bacnet",
+  "bgp",
+  "cdp",
+  "coap",
+  "dccp",
+  "dhcpv6",
+  "dns",
+  "dtp",
+  "eapol",
+  "egp",
+  "eigrp",
+  "elasticsearch",
+  "ethercat",
+  "finger",
+  "ftp",
+  "ftp-data",
+  "geneve",
+  "git",
+  "http",
+  "http-proxy",
+  "imap",
+  "imaps",
+  "ipip",
+  "ipmi",
+  "irc",
+  "isakmp",
+  "kerberos",
+  "l2tp",
+  "ldap",
+  "ldaps",
+  "lldp",
+  "loop",
+  "memcached",
+  "mongodb",
+  "mpls",
+  "msrpc",
+  "mssql",
+  "mysql",
+  "nbdgm",
+  "nntp",
+  "ntp",
+  "openvpn",
+  "oracle",
+  "ospf",
+  "pim",
+  "pop3",
+  "pop3s",
+  "postgres",
+  "pppoe",
+  "pptp",
+  "profinet",
+  "pvstp",
+  "quic",
+  "rdp",
+  "redis",
+  "rip",
+  "rpcbind",
+  "rsvp",
+  "rsync",
+  "s7comm",
+  "sip",
+  "smb",
+  "smtp",
+  "smtps",
+  "socks",
+  "ssdp",
+  "ssh",
+  "stun",
+  "telnet",
+  "tls",
+  "udplite",
+  "vnc",
+  "vrrp",
+  "vxlan",
+  "whois",
+  "wireguard",
+  "wol",
+  "xdmcp",
+  "xmpp",
+  "unknown",
+  "unparseable"
+ ],
+ "default_facets": [
+  [
+   "interface",
+   "Interfaces",
+   "Where these frames were seen."
+  ],
+  [
+   "direction",
+   "Direction",
+   "Inbound versus outbound."
+  ],
+  [
+   "length",
+   "Frame sizes",
+   "Distribution of frame length."
+  ]
+ ],
+ "facets": {
+  "ah": [
+   [
+    "src_ip",
+    "Tunnel endpoints",
+    "IPsec peers exchanging AH."
+   ]
+  ],
+  "amqp": [
+   [
+    "dst_ip",
+    "Brokers",
+    "Where messages are published."
+   ],
+   [
+    "src_ip",
+    "Clients",
+    "Which hosts are connecting."
+   ],
+   [
+    "dst_port",
+    "Ports",
+    "5672, or 5671 over TLS."
+   ]
+  ],
+  "arp": [
+   [
+    "arp_operation",
+    "Operation",
+    "Who-has requests versus is-at replies."
+   ],
+   [
+    "arp_mac_mismatch",
+    "Ethernet/ARP mismatches",
+    "The frame's MAC disagreeing with the one announced inside is how spoofing looks."
+   ],
+   [
+    "arp_sender_mac",
+    "Announced sender MACs",
+    "The MAC claimed inside the payload, which is what peers cache."
+   ],
+   [
+    "src_ip",
+    "Announced sender IPs",
+    "One MAC claiming several is a takeover attempt."
+   ],
+   [
+    "dst_ip",
+    "Targets asked about",
+    "Sequential targets mean a sweep."
+   ],
+   [
+    "arp_target_mac",
+    "Target MACs",
+    "All-zero in a request, filled in a reply."
+   ],
+   [
+    "eth_src",
+    "Frame source MACs",
+    "The Ethernet header, to compare against the announced one."
+   ]
+  ],
+  "bacnet": [
+   [
+    "dst_ip",
+    "Devices addressed",
+    "Building-automation controllers."
+   ],
+   [
+    "src_ip",
+    "Engineering stations",
+    "Which host is issuing the commands."
+   ],
+   [
+    "dst_port",
+    "Ports",
+    "The control port each device answers on."
+   ]
+  ],
+  "bgp": [
+   [
+    "bgp_message",
+    "Message types",
+    "Repeated OPEN means a session that will not settle."
+   ],
+   [
+    "src_ip",
+    "Peers",
+    "Routers in the BGP session."
+   ]
+  ],
+  "cdp": [
+   [
+    "cdp_device_id",
+    "Device IDs",
+    "Hostnames the neighbours announce."
+   ],
+   [
+    "cdp_port_id",
+    "Port IDs",
+    "Which port each neighbour is wired to."
+   ],
+   [
+    "cdp_software",
+    "Software versions",
+    "Unpatched IOS shows up here."
+   ],
+   [
+    "eth_src",
+    "Advertising MACs",
+    "Cisco devices announcing themselves."
+   ]
+  ],
+  "coap": [
+   [
+    "dst_ip",
+    "CoAP endpoints",
+    "Constrained devices answering requests."
+   ],
+   [
+    "src_ip",
+    "Clients",
+    "Which hosts are connecting."
+   ],
+   [
+    "dst_port",
+    "Ports",
+    "5683 plain versus 5684 DTLS."
+   ]
+  ],
+  "dccp": [
+   [
+    "dst_port",
+    "Destination ports",
+    "Where the traffic is headed."
+   ],
+   [
+    "src_port",
+    "Source ports",
+    "Where the traffic came from."
+   ]
+  ],
+  "dhcp": [
+   [
+    "dhcp_msg_type",
+    "Message types",
+    "DISCOVER/OFFER/REQUEST/ACK balance."
+   ],
+   [
+    "dhcp_hostname",
+    "Client hostnames",
+    "What each device calls itself - the cheapest asset inventory on the wire."
+   ],
+   [
+    "dhcp_vendor_class",
+    "Vendor classes",
+    "Identifies the OS or appliance family behind the lease."
+   ],
+   [
+    "dhcp_requested_ip",
+    "Requested addresses",
+    "A client insisting on an address it does not hold is worth a look."
+   ],
+   [
+    "eth_src",
+    "Client MACs",
+    "Which hardware is asking for a lease."
+   ]
+  ],
+  "dhcpv6": [
+   [
+    "src_ip",
+    "Clients and servers",
+    "Who is leasing addresses over IPv6."
+   ],
+   [
+    "eth_src",
+    "Client MACs",
+    "Which hardware is asking for a lease."
+   ]
+  ],
+  "dnp3": [
+   [
+    "dnp3_function_code",
+    "Function codes",
+    "Control requests versus reads."
+   ],
+   [
+    "dnp3_src",
+    "Source addresses",
+    "The DNP3 link address, not the IP."
+   ],
+   [
+    "dnp3_dest",
+    "Destination addresses",
+    "Which outstation is being addressed."
+   ],
+   [
+    "dst_ip",
+    "Outstations",
+    "Devices being polled."
+   ]
+  ],
+  "dns": [
+   [
+    "dns_mapping",
+    "Name to address",
+    "What each name actually resolved to."
+   ],
+   [
+    "domain",
+    "Queried names",
+    "Names resolved through this protocol."
+   ],
+   [
+    "dns_answer",
+    "Resolved addresses",
+    "One address serving many names is shared hosting - or a sinkhole."
+   ],
+   [
+    "dns_qtype",
+    "Record types",
+    "A/AAAA is browsing; TXT and ANY are exfiltration and amplification."
+   ],
+   [
+    "dns_rcode",
+    "Response codes",
+    "An NXDOMAIN storm is domain-generation malware."
+   ],
+   [
+    "src_ip",
+    "Top resolvers",
+    "Hosts asking or answering."
+   ],
+   [
+    "dst_port",
+    "Ports",
+    "53, or a non-standard resolver."
+   ]
+  ],
+  "dtp": [
+   [
+    "eth_src",
+    "Negotiating MACs",
+    "DTP left on is how VLAN hopping starts."
+   ],
+   [
+    "interface",
+    "Interfaces",
+    "Which ports still negotiate trunking."
+   ]
+  ],
+  "eapol": [
+   [
+    "eapol_type",
+    "Frame types",
+    "Repeated Start frames are a supplicant that never passes."
+   ],
+   [
+    "eth_src",
+    "Supplicant MACs",
+    "Stations authenticating to the port."
+   ],
+   [
+    "interface",
+    "Interfaces",
+    "Where 802.1X exchanges happen."
+   ]
+  ],
+  "egp": [
+   [
+    "src_ip",
+    "Speaking routers",
+    "Routers speaking EGP."
+   ],
+   [
+    "dst_ip",
+    "Destinations",
+    "Multicast group or directed neighbour."
+   ]
+  ],
+  "eigrp": [
+   [
+    "src_ip",
+    "Speaking routers",
+    "Routers in the EIGRP adjacency."
+   ],
+   [
+    "dst_ip",
+    "Destinations",
+    "Multicast group or directed neighbour."
+   ]
+  ],
+  "elasticsearch": [
+   [
+    "dst_ip",
+    "Elasticsearch nodes",
+    "Cluster members answering queries."
+   ],
+   [
+    "src_ip",
+    "Clients",
+    "Which hosts are connecting."
+   ],
+   [
+    "dst_port",
+    "Ports",
+    "9200 REST versus 9300 transport."
+   ]
+  ],
+  "esp": [
+   [
+    "src_ip",
+    "Tunnel endpoints",
+    "IPsec peers exchanging ESP."
+   ]
+  ],
+  "ethercat": [
+   [
+    "eth_src",
+    "Source MACs",
+    "EtherCAT rides raw Ethernet, so MACs are the identity."
+   ],
+   [
+    "interface",
+    "Interfaces",
+    "Fieldbus segments carrying the cycle."
+   ]
+  ],
+  "finger": [
+   [
+    "dst_ip",
+    "Finger hosts",
+    "A user-enumeration service that should not be running."
+   ],
+   [
+    "src_ip",
+    "Clients",
+    "Which hosts are connecting."
+   ],
+   [
+    "dst_port",
+    "Ports",
+    "79, and rarely anything else."
+   ]
+  ],
+  "ftp": [
+   [
+    "dst_ip",
+    "Servers",
+    "Hosts exposing FTP."
+   ],
+   [
+    "src_ip",
+    "Origins",
+    "Where the sessions come from."
+   ]
+  ],
+  "ftp-data": [
+   [
+    "dst_ip",
+    "Transfer peers",
+    "Where the bytes are going."
+   ],
+   [
+    "length",
+    "Transfer sizes",
+    "A single large flow is a bulk copy."
+   ],
+   [
+    "src_ip",
+    "Origins",
+    "Which host opened the data channel."
+   ]
+  ],
+  "geneve": [
+   [
+    "src_ip",
+    "Tunnel endpoints",
+    "Geneve endpoints carrying overlay traffic."
+   ],
+   [
+    "dst_ip",
+    "Peer endpoints",
+    "The far side of each tunnel."
+   ],
+   [
+    "length",
+    "Frame sizes",
+    "Encapsulation shows up as a size floor."
+   ]
+  ],
+  "git": [
+   [
+    "dst_ip",
+    "Git daemons",
+    "Repositories served over the bare protocol."
+   ],
+   [
+    "src_ip",
+    "Clients",
+    "Which hosts are connecting."
+   ],
+   [
+    "dst_port",
+    "Ports",
+    "9418, which has no authentication."
+   ]
+  ],
+  "gre": [
+   [
+    "src_ip",
+    "Tunnel endpoints",
+    "Encapsulation peers."
+   ]
+  ],
+  "http": [
+   [
+    "http_method",
+    "Methods",
+    "GET-heavy is browsing; POST-heavy is upload."
+   ],
+   [
+    "http_host",
+    "Hosts",
+    "Virtual hosts being requested."
+   ],
+   [
+    "http_path",
+    "Paths",
+    "Repeated odd paths are enumeration."
+   ],
+   [
+    "http_status",
+    "Response status",
+    "A 401/403 wall is probing; 5xx is a struggling backend."
+   ],
+   [
+    "http_server",
+    "Server software",
+    "Names and versions the responses advertise."
+   ],
+   [
+    "http_user_agent",
+    "User agents",
+    "One agent across many paths is a scanner."
+   ]
+  ],
+  "http-proxy": [
+   [
+    "http_host",
+    "Proxied hosts",
+    "Where the tunnelled requests are headed."
+   ],
+   [
+    "http_method",
+    "Methods",
+    "CONNECT is a tunnel, not a fetch."
+   ],
+   [
+    "src_ip",
+    "Clients",
+    "Who is proxying through this host."
+   ]
+  ],
+  "icmp": [
+   [
+    "icmp_type",
+    "ICMP types",
+    "Echo, unreachable, redirect and friends."
+   ],
+   [
+    "icmp_code",
+    "ICMP codes",
+    "The subtype of each message."
+   ],
+   [
+    "src_ip",
+    "Top sources",
+    "Who is emitting these messages."
+   ]
+  ],
+  "icmpv6": [
+   [
+    "icmp_type",
+    "ICMPv6 types",
+    "Neighbor discovery lives here."
+   ],
+   [
+    "icmp_code",
+    "ICMPv6 codes",
+    "The subtype of each message."
+   ],
+   [
+    "src_ip",
+    "Top sources",
+    "Who is emitting these messages."
+   ]
+  ],
+  "igmp": [
+   [
+    "icmp_type",
+    "IGMP types",
+    "Queries, reports and leaves."
+   ],
+   [
+    "igmp_group",
+    "Groups",
+    "The group carried in the message, not the frame destination."
+   ],
+   [
+    "dst_ip",
+    "Destinations",
+    "Where the message was addressed."
+   ]
+  ],
+  "imap": [
+   [
+    "dst_ip",
+    "Mail servers",
+    "Where mailboxes are read."
+   ]
+  ],
+  "imaps": [
+   [
+    "dst_ip",
+    "Mail servers",
+    "Where mailboxes are read over TLS."
+   ],
+   [
+    "src_ip",
+    "Clients",
+    "Which hosts are connecting."
+   ],
+   [
+    "dst_port",
+    "Ports",
+    "993, or a moved port."
+   ]
+  ],
+  "ipip": [
+   [
+    "src_ip",
+    "Tunnel endpoints",
+    "IP-in-IP tunnel endpoints."
+   ],
+   [
+    "dst_ip",
+    "Peer endpoints",
+    "The far side of each tunnel."
+   ],
+   [
+    "length",
+    "Frame sizes",
+    "Encapsulation shows up as a size floor."
+   ]
+  ],
+  "ipmi": [
+   [
+    "dst_ip",
+    "BMC endpoints",
+    "Out-of-band controllers reachable from the network."
+   ],
+   [
+    "src_ip",
+    "Clients",
+    "Which hosts are connecting."
+   ],
+   [
+    "dst_port",
+    "Ports",
+    "623, usually on UDP."
+   ]
+  ],
+  "ipv6": [
+   [
+    "hop_limit",
+    "Hop limit",
+    "A hop-limit spread hints at distinct origins."
+   ],
+   [
+    "dst_ip",
+    "Destinations",
+    "Where the traffic is going."
+   ]
+  ],
+  "irc": [
+   [
+    "dst_ip",
+    "IRC servers",
+    "Long-lived IRC to an unknown host is classic C2."
+   ],
+   [
+    "dst_port",
+    "Ports",
+    "6667 and neighbours, or somewhere hidden."
+   ],
+   [
+    "src_ip",
+    "Clients",
+    "Which host keeps the channel open."
+   ]
+  ],
+  "isakmp": [
+   [
+    "isakmp_exchange",
+    "Exchange types",
+    "Aggressive mode leaks the identity hash."
+   ],
+   [
+    "isakmp_version",
+    "IKE versions",
+    "IKEv1 still lingers on old gear."
+   ],
+   [
+    "src_ip",
+    "Tunnel endpoints",
+    "IKE negotiation peers."
+   ]
+  ],
+  "kerberos": [
+   [
+    "kerberos_message",
+    "Message types",
+    "AS-REQ bursts are roasting attempts."
+   ],
+   [
+    "src_ip",
+    "Principals",
+    "Hosts requesting tickets."
+   ]
+  ],
+  "l2tp": [
+   [
+    "src_ip",
+    "Tunnel endpoints",
+    "L2TP peers."
+   ],
+   [
+    "dst_ip",
+    "Peer endpoints",
+    "The far side of each tunnel."
+   ],
+   [
+    "length",
+    "Frame sizes",
+    "Encapsulation shows up as a size floor."
+   ]
+  ],
+  "ldap": [
+   [
+    "ldap_operation",
+    "Operations",
+    "Bind storms are credential spraying."
+   ],
+   [
+    "dst_ip",
+    "Directory servers",
+    "Where the queries land."
+   ],
+   [
+    "dst_port",
+    "Ports",
+    "389 plain versus 636 TLS."
+   ]
+  ],
+  "ldaps": [
+   [
+    "dst_ip",
+    "Directory servers",
+    "Where the queries land over TLS."
+   ],
+   [
+    "src_ip",
+    "Clients",
+    "Which hosts are connecting."
+   ],
+   [
+    "dst_port",
+    "Ports",
+    "636, or a global catalogue port."
+   ]
+  ],
+  "llc": [
+   [
+    "llc_dsap",
+    "Destination SAPs",
+    "Which upper-layer service the frame targets."
+   ],
+   [
+    "llc_ssap",
+    "Source SAPs",
+    "Which service emitted it."
+   ],
+   [
+    "eth_src",
+    "Source MACs",
+    "Stations using bare LLC."
+   ]
+  ],
+  "llc-snap": [
+   [
+    "llc_snap_oui",
+    "Vendor OUIs",
+    "A non-zero OUI means a vendor-private protocol."
+   ],
+   [
+    "llc_snap_ethertype",
+    "Encapsulated types",
+    "What rides inside the SNAP header."
+   ],
+   [
+    "eth_src",
+    "Source MACs",
+    "Stations using LLC/SNAP."
+   ]
+  ],
+  "lldp": [
+   [
+    "eth_src",
+    "Advertising MACs",
+    "Devices announcing themselves."
+   ],
+   [
+    "lldp_port_id",
+    "Port IDs",
+    "Which switch port each neighbour sits on."
+   ],
+   [
+    "interface",
+    "Interfaces",
+    "Where neighbours were discovered."
+   ]
+  ],
+  "llmnr": [
+   [
+    "dns_mapping",
+    "Name to address",
+    "What each name actually resolved to."
+   ],
+   [
+    "domain",
+    "Queried names",
+    "Names resolved through this protocol."
+   ],
+   [
+    "dns_answer",
+    "Resolved addresses",
+    "One address serving many names is shared hosting - or a sinkhole."
+   ],
+   [
+    "dns_qtype",
+    "Record types",
+    "A/AAAA is browsing; TXT and ANY are exfiltration and amplification."
+   ],
+   [
+    "dns_rcode",
+    "Response codes",
+    "An NXDOMAIN storm is domain-generation malware."
+   ],
+   [
+    "src_ip",
+    "Top resolvers",
+    "Hosts asking or answering."
+   ]
+  ],
+  "loop": [
+   [
+    "eth_src",
+    "Source MACs",
+    "Loopback frames returning to their sender."
+   ],
+   [
+    "interface",
+    "Interfaces",
+    "A spike here is a physical loop."
+   ]
+  ],
+  "mdns": [
+   [
+    "dns_mapping",
+    "Name to address",
+    "What each name actually resolved to."
+   ],
+   [
+    "domain",
+    "Queried names",
+    "Names resolved through this protocol."
+   ],
+   [
+    "dns_answer",
+    "Resolved addresses",
+    "One address serving many names is shared hosting - or a sinkhole."
+   ],
+   [
+    "dns_qtype",
+    "Record types",
+    "A/AAAA is browsing; TXT and ANY are exfiltration and amplification."
+   ],
+   [
+    "dns_rcode",
+    "Response codes",
+    "An NXDOMAIN storm is domain-generation malware."
+   ],
+   [
+    "src_ip",
+    "Top resolvers",
+    "Hosts asking or answering."
+   ]
+  ],
+  "memcached": [
+   [
+    "dst_ip",
+    "Memcached hosts",
+    "UDP memcached is a major amplifier."
+   ],
+   [
+    "src_ip",
+    "Clients",
+    "Which hosts are connecting."
+   ],
+   [
+    "dst_port",
+    "Ports",
+    "11211, on UDP or TCP."
+   ]
+  ],
+  "modbus": [
+   [
+    "modbus_function_code",
+    "Function codes",
+    "Writes are more sensitive than reads."
+   ],
+   [
+    "modbus_is_write",
+    "Reads versus writes",
+    "A write to a PLC changes physical state."
+   ],
+   [
+    "modbus_unit_id",
+    "Unit IDs",
+    "Which slave device behind the gateway."
+   ],
+   [
+    "dst_ip",
+    "PLC endpoints",
+    "Devices being commanded."
+   ]
+  ],
+  "mongodb": [
+   [
+    "dst_ip",
+    "MongoDB hosts",
+    "Historically exposed without auth."
+   ],
+   [
+    "src_ip",
+    "Clients",
+    "Which hosts are connecting."
+   ],
+   [
+    "dst_port",
+    "Ports",
+    "27017, or a moved port."
+   ]
+  ],
+  "mpls": [
+   [
+    "src_ip",
+    "Tunnel endpoints",
+    "Label-switching neighbours."
+   ],
+   [
+    "dst_ip",
+    "Peer endpoints",
+    "The far side of each tunnel."
+   ],
+   [
+    "length",
+    "Frame sizes",
+    "Encapsulation shows up as a size floor."
+   ]
+  ],
+  "mqtt": [
+   [
+    "mqtt_client_id",
+    "Client IDs",
+    "How each publisher identifies itself."
+   ],
+   [
+    "mqtt_username",
+    "Usernames",
+    "Present only when the client authenticates at all."
+   ],
+   [
+    "dst_ip",
+    "Brokers",
+    "Where clients publish."
+   ]
+  ],
+  "msrpc": [
+   [
+    "dst_ip",
+    "RPC endpoints",
+    "The endpoint mapper is the first lateral-movement stop."
+   ],
+   [
+    "src_ip",
+    "Clients",
+    "Which hosts are connecting."
+   ],
+   [
+    "dst_port",
+    "Ports",
+    "135, then a high dynamic port."
+   ]
+  ],
+  "mssql": [
+   [
+    "dst_ip",
+    "SQL Server hosts",
+    "Hosts running the database."
+   ],
+   [
+    "src_ip",
+    "Clients",
+    "Which hosts are connecting."
+   ],
+   [
+    "dst_port",
+    "Ports",
+    "1433, or a named instance."
+   ]
+  ],
+  "mysql": [
+   [
+    "dst_ip",
+    "MySQL servers",
+    "Hosts running the database."
+   ],
+   [
+    "src_ip",
+    "Clients",
+    "Which hosts are connecting."
+   ],
+   [
+    "dst_port",
+    "Ports",
+    "3306, or a moved port."
+   ]
+  ],
+  "nbdgm": [
+   [
+    "eth_src",
+    "Source MACs",
+    "Stations using NetBIOS datagrams."
+   ],
+   [
+    "dst_ip",
+    "Destinations",
+    "Broadcast versus directed traffic."
+   ]
+  ],
+  "nbns": [
+   [
+    "domain",
+    "Queried names",
+    "NetBIOS names being resolved."
+   ],
+   [
+    "src_ip",
+    "Top hosts",
+    "Who is asking."
+   ]
+  ],
+  "nntp": [
+   [
+    "dst_ip",
+    "News servers",
+    "Where articles are fetched."
+   ],
+   [
+    "src_ip",
+    "Clients",
+    "Which hosts are connecting."
+   ],
+   [
+    "dst_port",
+    "Ports",
+    "119, or 563 over TLS."
+   ]
+  ],
+  "ntp": [
+   [
+    "ntp_mode",
+    "Modes",
+    "Mode 7 is the monlist amplification vector."
+   ],
+   [
+    "ntp_amplification_candidate",
+    "Amplification candidates",
+    "Requests that return far more than they cost."
+   ],
+   [
+    "ntp_stratum",
+    "Stratum",
+    "Stratum 0 or 16 means an unsynchronised source."
+   ],
+   [
+    "src_ip",
+    "Time sources",
+    "Servers being polled."
+   ]
+  ],
+  "openvpn": [
+   [
+    "src_ip",
+    "Tunnel endpoints",
+    "OpenVPN peers."
+   ],
+   [
+    "dst_ip",
+    "Peer endpoints",
+    "The far side of each tunnel."
+   ],
+   [
+    "length",
+    "Frame sizes",
+    "Encapsulation shows up as a size floor."
+   ]
+  ],
+  "oracle": [
+   [
+    "dst_ip",
+    "Oracle listeners",
+    "Hosts running the database."
+   ],
+   [
+    "src_ip",
+    "Clients",
+    "Which hosts are connecting."
+   ],
+   [
+    "dst_port",
+    "Ports",
+    "1521, or a moved listener."
+   ]
+  ],
+  "ospf": [
+   [
+    "src_ip",
+    "Speaking routers",
+    "Routers in the OSPF adjacency."
+   ]
+  ],
+  "pim": [
+   [
+    "src_ip",
+    "Speaking routers",
+    "Routers building multicast trees."
+   ],
+   [
+    "dst_ip",
+    "Destinations",
+    "Multicast group or directed neighbour."
+   ]
+  ],
+  "pop3": [
+   [
+    "dst_ip",
+    "Mail servers",
+    "Where mailboxes are drained."
+   ]
+  ],
+  "pop3s": [
+   [
+    "dst_ip",
+    "Mail servers",
+    "Where mailboxes are drained over TLS."
+   ],
+   [
+    "src_ip",
+    "Clients",
+    "Which hosts are connecting."
+   ],
+   [
+    "dst_port",
+    "Ports",
+    "995, or a moved port."
+   ]
+  ],
+  "postgres": [
+   [
+    "dst_ip",
+    "PostgreSQL servers",
+    "Hosts running the database."
+   ],
+   [
+    "src_ip",
+    "Clients",
+    "Which hosts are connecting."
+   ],
+   [
+    "dst_port",
+    "Ports",
+    "5432, or a moved port."
+   ]
+  ],
+  "pppoe": [
+   [
+    "eth_src",
+    "Session MACs",
+    "Which access concentrator each session rides."
+   ],
+   [
+    "interface",
+    "Interfaces",
+    "Where PPPoE discovery is happening."
+   ]
+  ],
+  "pptp": [
+   [
+    "src_ip",
+    "Tunnel endpoints",
+    "PPTP peers, on an obsolete cipher suite."
+   ],
+   [
+    "dst_ip",
+    "Peer endpoints",
+    "The far side of each tunnel."
+   ],
+   [
+    "length",
+    "Frame sizes",
+    "Encapsulation shows up as a size floor."
+   ]
+  ],
+  "profinet": [
+   [
+    "dst_ip",
+    "Devices addressed",
+    "PROFINET devices on the cell network."
+   ],
+   [
+    "src_ip",
+    "Engineering stations",
+    "Which host is issuing the commands."
+   ],
+   [
+    "dst_port",
+    "Ports",
+    "The control port each device answers on."
+   ]
+  ],
+  "pvstp": [
+   [
+    "eth_src",
+    "Bridge MACs",
+    "A new root bridge is a topology change."
+   ],
+   [
+    "interface",
+    "Interfaces",
+    "Where per-VLAN BPDUs arrive."
+   ]
+  ],
+  "quic": [
+   [
+    "domain",
+    "SNI names",
+    "Names inside the QUIC handshake."
+   ],
+   [
+    "quic_version",
+    "Versions",
+    "Draft versions still in play."
+   ],
+   [
+    "quic_packet",
+    "Packet types",
+    "Initial packets are new sessions."
+   ],
+   [
+    "dst_ip",
+    "Destinations",
+    "Where the sessions terminate."
+   ]
+  ],
+  "radius": [
+   [
+    "radius_username",
+    "Usernames",
+    "Repeated failures for one name are a spray."
+   ],
+   [
+    "radius_nas_ip",
+    "NAS addresses",
+    "Which access device forwarded the request."
+   ],
+   [
+    "src_ip",
+    "NAS clients",
+    "Devices authenticating users."
+   ]
+  ],
+  "rarp": [
+   [
+    "arp_opcode",
+    "Operation",
+    "Reverse address resolution exchanges."
+   ],
+   [
+    "eth_src",
+    "Sender MACs",
+    "Hardware asking for its own address."
+   ]
+  ],
+  "rdp": [
+   [
+    "dst_ip",
+    "Targets",
+    "Hosts exposing remote desktop."
+   ],
+   [
+    "src_ip",
+    "Origins",
+    "Where the sessions come from."
+   ]
+  ],
+  "redis": [
+   [
+    "redis_command",
+    "Commands",
+    "CONFIG and SLAVEOF are the takeover pair."
+   ],
+   [
+    "dst_ip",
+    "Servers",
+    "Where the commands land."
+   ],
+   [
+    "src_ip",
+    "Clients",
+    "Who is issuing them."
+   ]
+  ],
+  "rip": [
+   [
+    "src_ip",
+    "Speaking routers",
+    "Routers advertising RIP updates."
+   ],
+   [
+    "dst_ip",
+    "Destinations",
+    "Multicast group or directed neighbour."
+   ]
+  ],
+  "rpcbind": [
+   [
+    "dst_ip",
+    "Portmapper hosts",
+    "It reveals every RPC service behind it."
+   ],
+   [
+    "src_ip",
+    "Clients",
+    "Which hosts are connecting."
+   ],
+   [
+    "dst_port",
+    "Ports",
+    "111, on UDP or TCP."
+   ]
+  ],
+  "rsvp": [
+   [
+    "src_ip",
+    "Speaking routers",
+    "Routers reserving bandwidth."
+   ],
+   [
+    "dst_ip",
+    "Destinations",
+    "Multicast group or directed neighbour."
+   ]
+  ],
+  "rsync": [
+   [
+    "dst_ip",
+    "Rsync daemons",
+    "Hosts exposing modules, often unauthenticated."
+   ],
+   [
+    "src_ip",
+    "Clients",
+    "Which hosts are connecting."
+   ],
+   [
+    "dst_port",
+    "Ports",
+    "873, or tunnelled."
+   ]
+  ],
+  "rtp": [
+   [
+    "dst_ip",
+    "Media peers",
+    "Where the media flows."
+   ],
+   [
+    "dst_port",
+    "Ports",
+    "Even ports carry media, odd carry RTCP."
+   ]
+  ],
+  "s7comm": [
+   [
+    "dst_ip",
+    "Devices addressed",
+    "S7 PLCs being addressed."
+   ],
+   [
+    "src_ip",
+    "Engineering stations",
+    "Which host is issuing the commands."
+   ],
+   [
+    "dst_port",
+    "Ports",
+    "The control port each device answers on."
+   ]
+  ],
+  "sctp": [
+   [
+    "dst_port",
+    "Destination ports",
+    "Where the traffic is headed."
+   ],
+   [
+    "src_port",
+    "Source ports",
+    "Where the traffic came from."
+   ],
+   [
+    "state",
+    "Association state",
+    "How the association progressed."
+   ]
+  ],
+  "sip": [
+   [
+    "sip_method",
+    "Methods",
+    "REGISTER floods are toll-fraud probing."
+   ],
+   [
+    "sip_from",
+    "From",
+    "Who is placing the calls."
+   ],
+   [
+    "sip_to",
+    "To",
+    "Sequential destinations mean dialling enumeration."
+   ],
+   [
+    "dst_ip",
+    "Signalling peers",
+    "Where calls are set up."
+   ]
+  ],
+  "smb": [
+   [
+    "smb_command",
+    "Commands",
+    "Session setup bursts are share enumeration."
+   ],
+   [
+    "smb_version",
+    "Dialects",
+    "SMB1 is the ransomware-era dialect."
+   ],
+   [
+    "dst_ip",
+    "File servers",
+    "Where the shares live."
+   ],
+   [
+    "dst_port",
+    "Ports",
+    "445 direct versus 139 over NetBIOS."
+   ]
+  ],
+  "smtp": [
+   [
+    "dst_ip",
+    "Mail servers",
+    "Where mail is delivered."
+   ],
+   [
+    "src_ip",
+    "Senders",
+    "Hosts submitting mail."
+   ]
+  ],
+  "smtps": [
+   [
+    "dst_ip",
+    "Mail servers",
+    "Where mail is submitted over TLS."
+   ],
+   [
+    "src_ip",
+    "Clients",
+    "Which hosts are connecting."
+   ],
+   [
+    "dst_port",
+    "Ports",
+    "465 implicit versus 587 STARTTLS."
+   ]
+  ],
+  "snmp": [
+   [
+    "snmp_community",
+    "Community strings",
+    "'public' and 'private' are unchanged defaults, and they are credentials."
+   ],
+   [
+    "snmp_version",
+    "Versions",
+    "v1 and v2c send the community in clear text."
+   ],
+   [
+    "src_ip",
+    "Agents and managers",
+    "Who is polling whom."
+   ],
+   [
+    "dst_port",
+    "Ports",
+    "161 polling versus 162 traps."
+   ]
+  ],
+  "socks": [
+   [
+    "dst_ip",
+    "Proxy hosts",
+    "An open SOCKS proxy relays anything."
+   ],
+   [
+    "src_ip",
+    "Clients",
+    "Which hosts are connecting."
+   ],
+   [
+    "dst_port",
+    "Ports",
+    "1080, or a moved port."
+   ]
+  ],
+  "ssdp": [
+   [
+    "ssdp_method",
+    "Methods",
+    "M-SEARCH discovery versus NOTIFY."
+   ],
+   [
+    "ssdp_target",
+    "Search targets",
+    "What is being hunted on the segment."
+   ],
+   [
+    "src_ip",
+    "Announcing hosts",
+    "Devices advertising services."
+   ]
+  ],
+  "ssh": [
+   [
+    "ssh_software",
+    "Client and server software",
+    "An odd library name is automation, not a person."
+   ],
+   [
+    "ssh_version",
+    "Protocol versions",
+    "SSH-1 is obsolete and should not appear."
+   ],
+   [
+    "dst_ip",
+    "Targets",
+    "Hosts exposing SSH."
+   ],
+   [
+    "src_ip",
+    "Origins",
+    "Repeated origins are brute force."
+   ]
+  ],
+  "stp": [
+   [
+    "eth_src",
+    "Bridge MACs",
+    "A new root bridge is a topology change."
+   ],
+   [
+    "interface",
+    "Interfaces",
+    "Where BPDUs are arriving."
+   ]
+  ],
+  "stun": [
+   [
+    "stun_method",
+    "Methods",
+    "Binding requests map NAT; allocations relay media."
+   ],
+   [
+    "dst_ip",
+    "STUN servers",
+    "Which servers are being asked."
+   ],
+   [
+    "src_ip",
+    "Clients",
+    "Hosts discovering their own address."
+   ]
+  ],
+  "syslog": [
+   [
+    "syslog_severity",
+    "Severity",
+    "A burst of emerg/alert is the first sign of something breaking."
+   ],
+   [
+    "syslog_facility",
+    "Facility",
+    "Which subsystem is talking - auth is the one to watch."
+   ],
+   [
+    "src_ip",
+    "Log sources",
+    "Hosts shipping their logs."
+   ]
+  ],
+  "tcp": [
+   [
+    "tcp_flags",
+    "Flag combinations",
+    "SYN-only bursts are scans; RST bursts are refusals."
+   ],
+   [
+    "dst_port",
+    "Destination ports",
+    "Services being contacted."
+   ],
+   [
+    "state",
+    "Connection state",
+    "How the peer answered."
+   ]
+  ],
+  "telnet": [
+   [
+    "dst_ip",
+    "Targets",
+    "Hosts still exposing telnet."
+   ],
+   [
+    "src_ip",
+    "Origins",
+    "Where the sessions come from."
+   ]
+  ],
+  "tftp": [
+   [
+    "tftp_filename",
+    "Filenames",
+    "TFTP has no authentication, so the name is the whole access control."
+   ],
+   [
+    "tftp_mode",
+    "Transfer modes",
+    "netascii versus octet."
+   ],
+   [
+    "src_ip",
+    "Peers",
+    "Hosts moving files without auth."
+   ]
+  ],
+  "tls": [
+   [
+    "domain",
+    "SNI names",
+    "The hostname requested inside the handshake."
+   ],
+   [
+    "tls_version",
+    "Versions",
+    "Anything below 1.2 is a downgrade worth chasing."
+   ],
+   [
+    "tls_handshake",
+    "Handshake messages",
+    "ClientHello floods are scans."
+   ],
+   [
+    "dst_port",
+    "Ports",
+    "443, or TLS somewhere unexpected."
+   ],
+   [
+    "dst_ip",
+    "Destinations",
+    "Where the sessions terminate."
+   ]
+  ],
+  "udp": [
+   [
+    "dst_port",
+    "Destination ports",
+    "Services being contacted."
+   ],
+   [
+    "src_port",
+    "Source ports",
+    "Where the datagrams came from."
+   ],
+   [
+    "length",
+    "Datagram sizes",
+    "Amplification shows up as a size skew."
+   ]
+  ],
+  "udplite": [
+   [
+    "dst_port",
+    "Destination ports",
+    "Where the traffic is headed."
+   ],
+   [
+    "src_port",
+    "Source ports",
+    "Where the traffic came from."
+   ]
+  ],
+  "unknown": [
+   [
+    "interface",
+    "Interfaces",
+    "Where these frames were seen."
+   ],
+   [
+    "direction",
+    "Direction",
+    "Inbound versus outbound."
+   ],
+   [
+    "length",
+    "Frame sizes",
+    "Distribution of frame length."
+   ]
+  ],
+  "unparseable": [
+   [
+    "interface",
+    "Interfaces",
+    "Where malformed frames arrive - a spike is possible evasion."
+   ],
+   [
+    "length",
+    "Frame sizes",
+    "Truncated or oversized frames stand out here."
+   ],
+   [
+    "eth_src",
+    "Source MACs",
+    "Who is emitting frames the parser rejects."
+   ]
+  ],
+  "vnc": [
+   [
+    "dst_ip",
+    "VNC targets",
+    "Screens exposed on the network."
+   ],
+   [
+    "src_ip",
+    "Clients",
+    "Which hosts are connecting."
+   ],
+   [
+    "dst_port",
+    "Ports",
+    "5900 upward, one per display."
+   ]
+  ],
+  "vrrp": [
+   [
+    "src_ip",
+    "Advertising routers",
+    "Who claims the virtual address."
+   ]
+  ],
+  "vxlan": [
+   [
+    "vxlan_vni",
+    "Segment IDs",
+    "Which overlay segments cross this link."
+   ],
+   [
+    "src_ip",
+    "Tunnel endpoints",
+    "VTEPs carrying overlay traffic."
+   ]
+  ],
+  "whois": [
+   [
+    "dst_ip",
+    "Whois servers",
+    "Registries being queried."
+   ],
+   [
+    "src_ip",
+    "Clients",
+    "Which hosts are connecting."
+   ],
+   [
+    "dst_port",
+    "Ports",
+    "43, and rarely anything else."
+   ]
+  ],
+  "wireguard": [
+   [
+    "wireguard_message",
+    "Message types",
+    "Handshake churn without transport data is a failing peer."
+   ],
+   [
+    "src_ip",
+    "Tunnel endpoints",
+    "WireGuard peers."
+   ]
+  ],
+  "wol": [
+   [
+    "eth_dst",
+    "Woken MACs",
+    "Targets of magic packets."
+   ]
+  ],
+  "xdmcp": [
+   [
+    "dst_ip",
+    "Display managers",
+    "Hosts offering remote X sessions."
+   ],
+   [
+    "src_ip",
+    "Clients",
+    "Which hosts are connecting."
+   ],
+   [
+    "dst_port",
+    "Ports",
+    "177, usually on UDP."
+   ]
+  ],
+  "xmpp": [
+   [
+    "dst_ip",
+    "XMPP servers",
+    "Where sessions are established."
+   ],
+   [
+    "src_ip",
+    "Clients",
+    "Which hosts are connecting."
+   ],
+   [
+    "dst_port",
+    "Ports",
+    "5222 client versus 5269 server."
+   ]
+  ]
+ },
+ "default_row_columns": [
+  [
+   "updated_at",
+   "Seen"
+  ],
+  [
+   "interface",
+   "Interface"
+  ],
+  [
+   "direction",
+   "Direction"
+  ],
+  [
+   "state",
+   "State"
+  ],
+  [
+   "src_ip",
+   "Src IP"
+  ],
+  [
+   "src_port",
+   "Src Port"
+  ],
+  [
+   "dst_ip",
+   "Dst IP"
+  ],
+  [
+   "dst_port",
+   "Dst Port"
+  ],
+  [
+   "length",
+   "Size"
+  ],
+  [
+   "summary",
+   "Summary"
+  ]
+ ],
+ "row_columns": {
+  "arp": [
+   [
+    "updated_at",
+    "Seen"
+   ],
+   [
+    "interface",
+    "Interface"
+   ],
+   [
+    "direction",
+    "Direction"
+   ],
+   [
+    "arp_operation",
+    "Operation"
+   ],
+   [
+    "eth_src",
+    "Frame MAC"
+   ],
+   [
+    "arp_sender_mac",
+    "Announced MAC"
+   ],
+   [
+    "src_ip",
+    "Sender IP"
+   ],
+   [
+    "arp_target_mac",
+    "Target MAC"
+   ],
+   [
+    "dst_ip",
+    "Target IP"
+   ],
+   [
+    "arp_mac_mismatch",
+    "Mismatch"
+   ]
+  ],
+  "cdp": [
+   [
+    "updated_at",
+    "Seen"
+   ],
+   [
+    "interface",
+    "Interface"
+   ],
+   [
+    "direction",
+    "Direction"
+   ],
+   [
+    "eth_src",
+    "Neighbour MAC"
+   ],
+   [
+    "cdp_device_id",
+    "Device"
+   ],
+   [
+    "cdp_port_id",
+    "Port"
+   ],
+   [
+    "cdp_software",
+    "Software"
+   ]
+  ],
+  "dhcp": [
+   [
+    "updated_at",
+    "Seen"
+   ],
+   [
+    "interface",
+    "Interface"
+   ],
+   [
+    "direction",
+    "Direction"
+   ],
+   [
+    "dhcp_msg_type",
+    "Message"
+   ],
+   [
+    "eth_src",
+    "Client MAC"
+   ],
+   [
+    "dhcp_hostname",
+    "Hostname"
+   ],
+   [
+    "dhcp_vendor_class",
+    "Vendor"
+   ],
+   [
+    "dhcp_requested_ip",
+    "Requested IP"
+   ]
+  ],
+  "dnp3": [
+   [
+    "updated_at",
+    "Seen"
+   ],
+   [
+    "interface",
+    "Interface"
+   ],
+   [
+    "direction",
+    "Direction"
+   ],
+   [
+    "src_ip",
+    "Src IP"
+   ],
+   [
+    "src_port",
+    "Src Port"
+   ],
+   [
+    "dst_ip",
+    "Dst IP"
+   ],
+   [
+    "dst_port",
+    "Dst Port"
+   ],
+   [
+    "dnp3_function_code",
+    "Function"
+   ],
+   [
+    "dnp3_src",
+    "Link src"
+   ],
+   [
+    "dnp3_dest",
+    "Link dst"
+   ]
+  ],
+  "dns": [
+   [
+    "updated_at",
+    "Seen"
+   ],
+   [
+    "interface",
+    "Interface"
+   ],
+   [
+    "direction",
+    "Direction"
+   ],
+   [
+    "src_ip",
+    "Src IP"
+   ],
+   [
+    "src_port",
+    "Src Port"
+   ],
+   [
+    "dst_ip",
+    "Dst IP"
+   ],
+   [
+    "dst_port",
+    "Dst Port"
+   ],
+   [
+    "dns_kind",
+    "Kind"
+   ],
+   [
+    "dns_qtype",
+    "Type"
+   ],
+   [
+    "domain",
+    "Name"
+   ],
+   [
+    "dns_answer",
+    "Answer"
+   ],
+   [
+    "dns_rcode",
+    "Code"
+   ]
+  ],
+  "eapol": [
+   [
+    "updated_at",
+    "Seen"
+   ],
+   [
+    "interface",
+    "Interface"
+   ],
+   [
+    "direction",
+    "Direction"
+   ],
+   [
+    "eth_src",
+    "Supplicant MAC"
+   ],
+   [
+    "eapol_type",
+    "Type"
+   ],
+   [
+    "length",
+    "Size"
+   ],
+   [
+    "summary",
+    "Summary"
+   ]
+  ],
+  "http": [
+   [
+    "updated_at",
+    "Seen"
+   ],
+   [
+    "interface",
+    "Interface"
+   ],
+   [
+    "direction",
+    "Direction"
+   ],
+   [
+    "src_ip",
+    "Src IP"
+   ],
+   [
+    "src_port",
+    "Src Port"
+   ],
+   [
+    "dst_ip",
+    "Dst IP"
+   ],
+   [
+    "dst_port",
+    "Dst Port"
+   ],
+   [
+    "http_method",
+    "Method"
+   ],
+   [
+    "http_status",
+    "Status"
+   ],
+   [
+    "http_host",
+    "Host"
+   ],
+   [
+    "http_path",
+    "Path"
+   ],
+   [
+    "http_server",
+    "Server"
+   ],
+   [
+    "http_user_agent",
+    "User agent"
+   ]
+  ],
+  "icmp": [
+   [
+    "updated_at",
+    "Seen"
+   ],
+   [
+    "interface",
+    "Interface"
+   ],
+   [
+    "direction",
+    "Direction"
+   ],
+   [
+    "src_ip",
+    "Src IP"
+   ],
+   [
+    "dst_ip",
+    "Dst IP"
+   ],
+   [
+    "icmp_type",
+    "Type"
+   ],
+   [
+    "icmp_code",
+    "Code"
+   ],
+   [
+    "ttl",
+    "TTL"
+   ],
+   [
+    "length",
+    "Size"
+   ],
+   [
+    "summary",
+    "Summary"
+   ]
+  ],
+  "icmpv6": [
+   [
+    "updated_at",
+    "Seen"
+   ],
+   [
+    "interface",
+    "Interface"
+   ],
+   [
+    "direction",
+    "Direction"
+   ],
+   [
+    "src_ip",
+    "Src IP"
+   ],
+   [
+    "dst_ip",
+    "Dst IP"
+   ],
+   [
+    "icmp_type",
+    "Type"
+   ],
+   [
+    "icmp_code",
+    "Code"
+   ],
+   [
+    "hop_limit",
+    "Hop limit"
+   ],
+   [
+    "length",
+    "Size"
+   ],
+   [
+    "summary",
+    "Summary"
+   ]
+  ],
+  "igmp": [
+   [
+    "updated_at",
+    "Seen"
+   ],
+   [
+    "interface",
+    "Interface"
+   ],
+   [
+    "direction",
+    "Direction"
+   ],
+   [
+    "src_ip",
+    "Src IP"
+   ],
+   [
+    "icmp_type",
+    "Type"
+   ],
+   [
+    "igmp_group",
+    "Group"
+   ],
+   [
+    "dst_ip",
+    "Dst IP"
+   ],
+   [
+    "length",
+    "Size"
+   ],
+   [
+    "summary",
+    "Summary"
+   ]
+  ],
+  "lldp": [
+   [
+    "updated_at",
+    "Seen"
+   ],
+   [
+    "interface",
+    "Interface"
+   ],
+   [
+    "direction",
+    "Direction"
+   ],
+   [
+    "eth_src",
+    "Neighbour MAC"
+   ],
+   [
+    "lldp_port_id",
+    "Port ID"
+   ],
+   [
+    "length",
+    "Size"
+   ],
+   [
+    "summary",
+    "Summary"
+   ]
+  ],
+  "modbus": [
+   [
+    "updated_at",
+    "Seen"
+   ],
+   [
+    "interface",
+    "Interface"
+   ],
+   [
+    "direction",
+    "Direction"
+   ],
+   [
+    "src_ip",
+    "Src IP"
+   ],
+   [
+    "src_port",
+    "Src Port"
+   ],
+   [
+    "dst_ip",
+    "Dst IP"
+   ],
+   [
+    "dst_port",
+    "Dst Port"
+   ],
+   [
+    "modbus_function_code",
+    "Function"
+   ],
+   [
+    "modbus_is_write",
+    "Write"
+   ],
+   [
+    "modbus_unit_id",
+    "Unit"
+   ]
+  ],
+  "mqtt": [
+   [
+    "updated_at",
+    "Seen"
+   ],
+   [
+    "interface",
+    "Interface"
+   ],
+   [
+    "direction",
+    "Direction"
+   ],
+   [
+    "src_ip",
+    "Src IP"
+   ],
+   [
+    "src_port",
+    "Src Port"
+   ],
+   [
+    "dst_ip",
+    "Dst IP"
+   ],
+   [
+    "dst_port",
+    "Dst Port"
+   ],
+   [
+    "mqtt_client_id",
+    "Client ID"
+   ],
+   [
+    "mqtt_username",
+    "Username"
+   ]
+  ],
+  "ntp": [
+   [
+    "updated_at",
+    "Seen"
+   ],
+   [
+    "interface",
+    "Interface"
+   ],
+   [
+    "direction",
+    "Direction"
+   ],
+   [
+    "src_ip",
+    "Src IP"
+   ],
+   [
+    "src_port",
+    "Src Port"
+   ],
+   [
+    "dst_ip",
+    "Dst IP"
+   ],
+   [
+    "dst_port",
+    "Dst Port"
+   ],
+   [
+    "ntp_mode",
+    "Mode"
+   ],
+   [
+    "ntp_stratum",
+    "Stratum"
+   ],
+   [
+    "ntp_amplification_candidate",
+    "Amplifier"
+   ]
+  ],
+  "quic": [
+   [
+    "updated_at",
+    "Seen"
+   ],
+   [
+    "interface",
+    "Interface"
+   ],
+   [
+    "direction",
+    "Direction"
+   ],
+   [
+    "src_ip",
+    "Src IP"
+   ],
+   [
+    "src_port",
+    "Src Port"
+   ],
+   [
+    "dst_ip",
+    "Dst IP"
+   ],
+   [
+    "dst_port",
+    "Dst Port"
+   ],
+   [
+    "domain",
+    "SNI"
+   ],
+   [
+    "quic_version",
+    "Version"
+   ],
+   [
+    "quic_packet",
+    "Packet"
+   ]
+  ],
+  "radius": [
+   [
+    "updated_at",
+    "Seen"
+   ],
+   [
+    "interface",
+    "Interface"
+   ],
+   [
+    "direction",
+    "Direction"
+   ],
+   [
+    "src_ip",
+    "Src IP"
+   ],
+   [
+    "src_port",
+    "Src Port"
+   ],
+   [
+    "dst_ip",
+    "Dst IP"
+   ],
+   [
+    "dst_port",
+    "Dst Port"
+   ],
+   [
+    "radius_username",
+    "Username"
+   ],
+   [
+    "radius_nas_ip",
+    "NAS IP"
+   ]
+  ],
+  "rarp": [
+   [
+    "updated_at",
+    "Seen"
+   ],
+   [
+    "interface",
+    "Interface"
+   ],
+   [
+    "direction",
+    "Direction"
+   ],
+   [
+    "arp_operation",
+    "Operation"
+   ],
+   [
+    "eth_src",
+    "Frame MAC"
+   ],
+   [
+    "arp_sender_mac",
+    "Announced MAC"
+   ],
+   [
+    "src_ip",
+    "Sender IP"
+   ],
+   [
+    "dst_ip",
+    "Target IP"
+   ]
+  ],
+  "sip": [
+   [
+    "updated_at",
+    "Seen"
+   ],
+   [
+    "interface",
+    "Interface"
+   ],
+   [
+    "direction",
+    "Direction"
+   ],
+   [
+    "src_ip",
+    "Src IP"
+   ],
+   [
+    "src_port",
+    "Src Port"
+   ],
+   [
+    "dst_ip",
+    "Dst IP"
+   ],
+   [
+    "dst_port",
+    "Dst Port"
+   ],
+   [
+    "sip_method",
+    "Method"
+   ],
+   [
+    "sip_from",
+    "From"
+   ],
+   [
+    "sip_to",
+    "To"
+   ]
+  ],
+  "smb": [
+   [
+    "updated_at",
+    "Seen"
+   ],
+   [
+    "interface",
+    "Interface"
+   ],
+   [
+    "direction",
+    "Direction"
+   ],
+   [
+    "src_ip",
+    "Src IP"
+   ],
+   [
+    "src_port",
+    "Src Port"
+   ],
+   [
+    "dst_ip",
+    "Dst IP"
+   ],
+   [
+    "dst_port",
+    "Dst Port"
+   ],
+   [
+    "smb_command",
+    "Command"
+   ],
+   [
+    "smb_version",
+    "Dialect"
+   ]
+  ],
+  "snmp": [
+   [
+    "updated_at",
+    "Seen"
+   ],
+   [
+    "interface",
+    "Interface"
+   ],
+   [
+    "direction",
+    "Direction"
+   ],
+   [
+    "src_ip",
+    "Src IP"
+   ],
+   [
+    "src_port",
+    "Src Port"
+   ],
+   [
+    "dst_ip",
+    "Dst IP"
+   ],
+   [
+    "dst_port",
+    "Dst Port"
+   ],
+   [
+    "snmp_version",
+    "Version"
+   ],
+   [
+    "snmp_community",
+    "Community"
+   ]
+  ],
+  "ssh": [
+   [
+    "updated_at",
+    "Seen"
+   ],
+   [
+    "interface",
+    "Interface"
+   ],
+   [
+    "direction",
+    "Direction"
+   ],
+   [
+    "src_ip",
+    "Src IP"
+   ],
+   [
+    "src_port",
+    "Src Port"
+   ],
+   [
+    "dst_ip",
+    "Dst IP"
+   ],
+   [
+    "dst_port",
+    "Dst Port"
+   ],
+   [
+    "ssh_version",
+    "Version"
+   ],
+   [
+    "ssh_software",
+    "Software"
+   ]
+  ],
+  "stp": [
+   [
+    "updated_at",
+    "Seen"
+   ],
+   [
+    "interface",
+    "Interface"
+   ],
+   [
+    "direction",
+    "Direction"
+   ],
+   [
+    "eth_src",
+    "Bridge MAC"
+   ],
+   [
+    "eth_dst",
+    "Dst MAC"
+   ],
+   [
+    "length",
+    "Size"
+   ],
+   [
+    "summary",
+    "Summary"
+   ]
+  ],
+  "syslog": [
+   [
+    "updated_at",
+    "Seen"
+   ],
+   [
+    "interface",
+    "Interface"
+   ],
+   [
+    "direction",
+    "Direction"
+   ],
+   [
+    "src_ip",
+    "Src IP"
+   ],
+   [
+    "src_port",
+    "Src Port"
+   ],
+   [
+    "dst_ip",
+    "Dst IP"
+   ],
+   [
+    "dst_port",
+    "Dst Port"
+   ],
+   [
+    "syslog_severity",
+    "Severity"
+   ],
+   [
+    "syslog_facility",
+    "Facility"
+   ],
+   [
+    "length",
+    "Size"
+   ],
+   [
+    "summary",
+    "Summary"
+   ]
+  ],
+  "tcp": [
+   [
+    "updated_at",
+    "Seen"
+   ],
+   [
+    "interface",
+    "Interface"
+   ],
+   [
+    "direction",
+    "Direction"
+   ],
+   [
+    "state",
+    "State"
+   ],
+   [
+    "src_ip",
+    "Src IP"
+   ],
+   [
+    "src_port",
+    "Src Port"
+   ],
+   [
+    "dst_ip",
+    "Dst IP"
+   ],
+   [
+    "dst_port",
+    "Dst Port"
+   ],
+   [
+    "tcp_flags",
+    "Flags"
+   ],
+   [
+    "ttl",
+    "TTL"
+   ],
+   [
+    "length",
+    "Size"
+   ],
+   [
+    "summary",
+    "Summary"
+   ]
+  ],
+  "tftp": [
+   [
+    "updated_at",
+    "Seen"
+   ],
+   [
+    "interface",
+    "Interface"
+   ],
+   [
+    "direction",
+    "Direction"
+   ],
+   [
+    "src_ip",
+    "Src IP"
+   ],
+   [
+    "src_port",
+    "Src Port"
+   ],
+   [
+    "dst_ip",
+    "Dst IP"
+   ],
+   [
+    "dst_port",
+    "Dst Port"
+   ],
+   [
+    "tftp_filename",
+    "Filename"
+   ],
+   [
+    "tftp_mode",
+    "Mode"
+   ]
+  ],
+  "tls": [
+   [
+    "updated_at",
+    "Seen"
+   ],
+   [
+    "interface",
+    "Interface"
+   ],
+   [
+    "direction",
+    "Direction"
+   ],
+   [
+    "src_ip",
+    "Src IP"
+   ],
+   [
+    "src_port",
+    "Src Port"
+   ],
+   [
+    "dst_ip",
+    "Dst IP"
+   ],
+   [
+    "dst_port",
+    "Dst Port"
+   ],
+   [
+    "domain",
+    "SNI"
+   ],
+   [
+    "tls_version",
+    "Version"
+   ],
+   [
+    "tls_handshake",
+    "Handshake"
+   ]
+  ]
+ },
+ "packet_columns": [
+  "arp_opcode",
+  "direction",
+  "domain",
+  "domain_source",
+  "dst_ip",
+  "dst_port",
+  "eth_dst",
+  "eth_src",
+  "eth_type",
+  "hop_limit",
+  "http_host",
+  "http_method",
+  "http_path",
+  "icmp_code",
+  "icmp_type",
+  "interface",
+  "ip_version",
+  "length",
+  "payload_len",
+  "proto",
+  "scan_state",
+  "src_ip",
+  "src_port",
+  "state",
+  "summary",
+  "tcp_flags",
+  "ttl"
+ ],
+ "detail_keys": [
+  "arp_hardware_type",
+  "arp_mac_mismatch",
+  "arp_operation",
+  "arp_sender_mac",
+  "arp_target_mac",
+  "bgp_message",
+  "cdp_device_id",
+  "cdp_port_id",
+  "cdp_software",
+  "dhcp_hostname",
+  "dhcp_msg_type",
+  "dhcp_requested_ip",
+  "dhcp_vendor_class",
+  "dnp3_dest",
+  "dnp3_function_code",
+  "dnp3_src",
+  "dns_answer",
+  "dns_answer_type",
+  "dns_kind",
+  "dns_mapping",
+  "dns_qtype",
+  "dns_rcode",
+  "eapol_type",
+  "http_server",
+  "http_status",
+  "http_user_agent",
+  "igmp_group",
+  "isakmp_exchange",
+  "isakmp_version",
+  "kerberos_message",
+  "ldap_operation",
+  "llc_control",
+  "llc_dsap",
+  "llc_length",
+  "llc_snap_ethertype",
+  "llc_snap_oui",
+  "llc_ssap",
+  "lldp_port_id",
+  "modbus_function_code",
+  "modbus_is_write",
+  "modbus_unit_id",
+  "mqtt_client_id",
+  "mqtt_username",
+  "ntp_amplification_candidate",
+  "ntp_mode",
+  "ntp_stratum",
+  "ntp_version",
+  "quic_packet",
+  "quic_version",
+  "radius_nas_ip",
+  "radius_username",
+  "redis_command",
+  "sip_from",
+  "sip_method",
+  "sip_to",
+  "smb_command",
+  "smb_version",
+  "snmp_community",
+  "snmp_version",
+  "ssdp_method",
+  "ssdp_target",
+  "ssh_software",
+  "ssh_version",
+  "stun_method",
+  "syslog_facility",
+  "syslog_severity",
+  "tftp_filename",
+  "tftp_mode",
+  "tls_handshake",
+  "tls_record",
+  "tls_version",
+  "vxlan_vni",
+  "wireguard_message"
+ ],
+ "icmp_types": {
+  "0": "Echo reply",
+  "3": "Destination unreachable",
+  "4": "Source quench",
+  "5": "Redirect",
+  "8": "Echo request",
+  "9": "Router advertisement",
+  "10": "Router solicitation",
+  "11": "Time exceeded",
+  "12": "Parameter problem",
+  "13": "Timestamp",
+  "14": "Timestamp reply",
+  "17": "Address mask request",
+  "18": "Address mask reply"
+ },
+ "icmpv6_types": {
+  "1": "Destination unreachable",
+  "2": "Packet too big",
+  "3": "Time exceeded",
+  "4": "Parameter problem",
+  "128": "Echo request",
+  "129": "Echo reply",
+  "130": "Multicast listener query",
+  "131": "Multicast listener report",
+  "132": "Multicast listener done",
+  "133": "Router solicitation",
+  "134": "Router advertisement",
+  "135": "Neighbor solicitation",
+  "136": "Neighbor advertisement",
+  "137": "Redirect",
+  "143": "Multicast listener report v2"
+ },
+ "arp_opcodes": {
+  "1": "Request (who-has)",
+  "2": "Reply (is-at)",
+  "3": "RARP request",
+  "4": "RARP reply",
+  "8": "InARP request",
+  "9": "InARP reply"
+ },
+ "igmp_types": {
+  "17": "Membership query",
+  "18": "Membership report v1",
+  "22": "Membership report v2",
+  "23": "Leave group",
+  "34": "Membership report v3"
+ }
+}
