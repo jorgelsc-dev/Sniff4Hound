@@ -1,8 +1,36 @@
 #!/bin/sh
 set -e
 
+# Machines set up while the repository lived on the custom domain
+# (sniff4hound.jorgelsc.dev/apt) move to the GitHub release of the same
+# channel. Same key, same keyring; only this script's own source file is
+# touched, and only when it still names the old address.
+migrate_apt_source() {
+  file=/etc/apt/sources.list.d/sniff4hound.sources
+  [ -f "$file" ] || return 0
+  grep -q '^URIs:.*sniff4hound\.jorgelsc\.dev/apt' "$file" || return 0
+  suite="$(sed -n 's/^Suites:[[:space:]]*//p' "$file" | head -1)"
+  case "$suite" in stable|next) ;; *) return 0 ;; esac
+  arch="$(sed -n 's/^Architectures:[[:space:]]*//p' "$file" | head -1)"
+  keyring="$(sed -n 's/^Signed-By:[[:space:]]*//p' "$file" | head -1)"
+  [ -n "$keyring" ] || return 0
+  tmp="$file.dpkg-new"
+  {
+    echo "# Sniff4Hound ($suite) — managed by https://raw.githubusercontent.com/jorgelsc-dev/Sniff4Hound/main/packaging/apt/install.sh"
+    echo "Types: deb"
+    echo "URIs: https://github.com/jorgelsc-dev/Sniff4Hound/releases/download/apt-$suite/"
+    echo "Suites: ./"
+    [ -z "$arch" ] || echo "Architectures: $arch"
+    echo "Signed-By: $keyring"
+  } > "$tmp"
+  chmod 0644 "$tmp"
+  mv -f "$tmp" "$file"
+  echo "sniff4hound: el repositorio APT ahora se sirve desde GitHub Releases (apt-$suite)" >&2
+}
+
 case "$1" in
   configure)
+    migrate_apt_source || true
     # Operators in this group can read the security code and manage the
     # service from the desktop shell. Users are added by install.sh (or by
     # hand: sudo usermod -aG sniff4hound "$USER"), never silently here.

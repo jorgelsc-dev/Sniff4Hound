@@ -4,7 +4,7 @@
 
 Sitio oficial: [https://sniff4hound.jorgelsc.dev](https://sniff4hound.jorgelsc.dev)<br>
 Repositorio: [https://github.com/jorgelsc-dev/Sniff4Hound](https://github.com/jorgelsc-dev/Sniff4Hound)<br>
-Instalación: repositorio APT firmado (`https://sniff4hound.jorgelsc.dev/apt`)<br>
+Instalación: repositorio APT firmado, servido por GitHub Releases (`apt-next`, `apt-stable`)<br>
 Comando: `sniff4hound`
 
 ## Autoria, licencia y proteccion
@@ -29,7 +29,7 @@ Punto importante:
 ## Instalar
 
 ```bash
-curl -fsSL https://sniff4hound.jorgelsc.dev/install.sh | sudo sh -s -- --channel next
+curl -fsSL https://raw.githubusercontent.com/jorgelsc-dev/Sniff4Hound/main/packaging/apt/install.sh | sudo sh -s -- --channel next
 # después, para actualizar:
 sudo apt update && sudo apt upgrade
 ```

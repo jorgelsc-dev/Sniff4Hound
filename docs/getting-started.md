@@ -9,7 +9,7 @@
 ## Instalar
 
 ```bash
-curl -fsSL https://sniff4hound.jorgelsc.dev/install.sh | sudo sh -s -- --channel next
+curl -fsSL https://raw.githubusercontent.com/jorgelsc-dev/Sniff4Hound/main/packaging/apt/install.sh | sudo sh -s -- --channel next
 ```
 
 El script configura el repositorio APT firmado y, si hay entorno gráfico,

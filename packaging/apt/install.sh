@@ -1,8 +1,8 @@
 #!/bin/sh
 # Sniff4Hound: configures the APT repository and installs the packages.
 #
-#   curl -fsSL https://sniff4hound.jorgelsc.dev/install.sh | sudo sh
-#   curl -fsSL https://sniff4hound.jorgelsc.dev/install.sh | sudo sh -s -- --channel next
+#   curl -fsSL https://raw.githubusercontent.com/jorgelsc-dev/Sniff4Hound/main/packaging/apt/install.sh | sudo sh
+#   curl -fsSL https://raw.githubusercontent.com/jorgelsc-dev/Sniff4Hound/main/packaging/apt/install.sh | sudo sh -s -- --channel next
 #
 # After this, updates are just: sudo apt update && sudo apt upgrade
 #
@@ -15,12 +15,18 @@
 #   -y | --yes              do not ask before installing
 set -eu
 
-REPO_URL="https://sniff4hound.jorgelsc.dev/apt"
-KEYRING_URL="$REPO_URL/sniff4hound-archive-keyring.gpg"
+# Everything is served by GitHub itself, so no custom domain is involved:
+# this script from raw.githubusercontent.com and the signed repository from
+# the release `apt-<channel>` (a flat repository: packages, indexes and
+# signatures as assets).
+GITHUB_REPO="jorgelsc-dev/Sniff4Hound"
+INSTALL_URL="https://raw.githubusercontent.com/$GITHUB_REPO/main/packaging/apt/install.sh"
+RELEASES_URL="https://github.com/$GITHUB_REPO/releases/download"
 KEYRING="/usr/share/keyrings/sniff4hound-archive-keyring.gpg"
 SOURCES="/etc/apt/sources.list.d/sniff4hound.sources"
-# Filled in when the site is published; a mismatching key is rejected.
-EXPECTED_FINGERPRINT="@APT_KEY_FINGERPRINT@"
+# Fingerprint of the repository signing key; a mismatching key is rejected.
+# docs-pages.yml checks it against the key it signs with.
+EXPECTED_FINGERPRINT="66CB567ACA0AAA6B008B22D6476DCB556A8F10E9"
 
 say() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[!]\033[0m %s\n' "$*" >&2; }
@@ -154,7 +160,9 @@ main() {
   done
   case "$channel" in stable|next) ;; *) die "Canal inválido: $channel (stable o next)" ;; esac
 
-  [ "$(id -u)" -eq 0 ] || die "Ejecuta como root: curl -fsSL https://sniff4hound.jorgelsc.dev/install.sh | sudo sh"
+  [ "$(id -u)" -eq 0 ] || die "Ejecuta como root: curl -fsSL $INSTALL_URL | sudo sh"
+  REPO_URL="$RELEASES_URL/apt-$channel/"
+  KEYRING_URL="${REPO_URL}sniff4hound-archive-keyring.gpg"
   command -v apt-get >/dev/null 2>&1 || die "Solo sistemas basados en Debian/Ubuntu (apt)."
   arch="$(dpkg --print-architecture)"
   case "$arch" in amd64) ;; *) die "Arquitectura $arch aún no publicada (solo amd64)." ;; esac
@@ -166,11 +174,10 @@ main() {
   check_fingerprint "$tmp/keyring.gpg"
   install -D -m 0644 "$tmp/keyring.gpg" "$KEYRING"
   cat > "$SOURCES" <<EOF
-# Sniff4Hound — managed by https://sniff4hound.jorgelsc.dev/install.sh
+# Sniff4Hound ($channel) — managed by $INSTALL_URL
 Types: deb
 URIs: $REPO_URL
-Suites: $channel
-Components: main
+Suites: ./
 Architectures: $arch
 Signed-By: $KEYRING
 EOF
@@ -187,7 +194,7 @@ EOF
   if [ "$desktop" = "yes" ] || { [ "$desktop" = "auto" ] && machine_has_gui; }; then
     packages="$packages sniff4hound-desktop"
   fi
-  if ! apt-cache policy sniff4hound 2>/dev/null | grep -q "$REPO_URL"; then
+  if ! apt-cache policy sniff4hound 2>/dev/null | grep -q "releases/download/apt-$channel"; then
     die "El canal '$channel' aún no publica paquetes. Prueba: --channel next"
   fi
 
