@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- La app de escritorio ya no pide el código de seguridad. Lo obtiene del nuevo socket local del servicio (`/run/sniff4hound/local.sock`), que solo responde a root y a los miembros del grupo `sniff4hound`. La pertenencia se lee de `/etc/group` en cada conexión, así que funciona sin cerrar sesión tras instalar. El código sigue siendo obligatorio en cualquier navegador o equipo.
+- `sniff4hound` sin argumentos muestra un menú. Comandos nuevos:
+  - `pair`: código temporal de un solo uso (10 min) para vincular otro navegador o equipo. Se canjea por un token de sesión.
+  - `code`: muestra el código de seguridad actual.
+  - `status`: estado del servicio, con su URL y si está expuesto a la red.
+  - `open`: abre la app de escritorio.
+- `install.sh` avisa si queda `~/.local/bin/sniff4hound` de la antigua instalación con pip, que tapa a `/usr/bin/sniff4hound`.
 - Fase 4a de la migración a Rust: historial DNS/ARP.
   - Cada consulta DNS, mDNS o LLMNR y cada ARP que ve la captura se agregan en `dns_history`, `arp_bindings` y `arp_events`, haya alerta o no, aunque el paquete no se guarde.
   - Los cambios ARP generan eventos: dispositivo nuevo, MAC con otra IP, IP que cambia de MAC y discrepancia Ethernet/ARP.

@@ -40,7 +40,13 @@ Accesos que quedan:
 - icono en la bandeja al iniciar sesión (`/etc/xdg/autostart`);
 - acceso directo en el escritorio;
 - sin escritorio, la consola web en `https://127.0.0.1:45678/` con el código
-  de `sudo cat /var/lib/sniff4hound/security-code`.
+  temporal de `sniff4hound pair`.
+
+La app de escritorio no pide código. Lo pide el socket local del servicio
+(`/run/sniff4hound/local.sock`), que solo responde a root y a los miembros del
+grupo `sniff4hound`. La pertenencia se lee de `/etc/group` en cada conexión,
+así que no hace falta cerrar sesión después de instalar. El código solo se
+escribe en un navegador o en otro equipo.
 
 Opciones: `--channel stable|next`, `--desktop`, `--no-desktop`, `--no-shortcut`,
 `--no-install`, `--uninstall`, `--yes`. Se pasan tras `sh -s --`:
@@ -86,8 +92,22 @@ Para cambiar de canal, vuelve a ejecutar el script con `--channel`.
 systemctl status sniff4hound
 journalctl -u sniff4hound -f
 sudo systemctl restart sniff4hound     # tras editar /etc/default/sniff4hound
-sudo cat /var/lib/sniff4hound/security-code   # para un navegador normal
+sniff4hound                            # menú: vincular, código, estado, abrir
+sniff4hound pair                       # código temporal (10 min, un uso) para otro equipo
+sniff4hound code                       # código de seguridad actual
 ```
+
+Para vincular otro equipo, el servicio tiene que escuchar en la red: pon
+`SNIFF4HOUND_HOST=0.0.0.0` (o la IP de la interfaz) en
+`/etc/default/sniff4hound` y reinícialo. `sniff4hound pair` muestra entonces
+las URL a abrir con el código ya puesto (`?code=`). Al canjearlo, la pestaña
+recibe un token de sesión que solo guarda en memoria. Vale mientras siga
+abierta y el servicio no se reinicie; tras recargar, pide otro código.
+
+Si `sniff4hound` falla con `ModuleNotFoundError: No module named 'sniff4hound'`,
+es el `~/.local/bin/sniff4hound` de la antigua instalación con pip, que tapa a
+`/usr/bin/sniff4hound`. Quítalo con `pip uninstall sniff4hound` (o
+`rm ~/.local/bin/sniff4hound`).
 
 ## Desinstalar
 

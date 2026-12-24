@@ -25,10 +25,13 @@ systemctl status sniff4hound
 ```
 
 - **Con escritorio:** abre «Sniff4Hound» desde el menú o desde el icono de la
-  bandeja.
+  bandeja. No pide código: la app lo obtiene del servicio.
 - **Con un navegador:** importa `/var/lib/sniff4hound/tls/ca.pem` como
-  autoridad, abre `https://127.0.0.1:45678/` y escribe el código de
-  `sudo cat /var/lib/sniff4hound/security-code`.
+  autoridad, abre `https://127.0.0.1:45678/` y escribe el código temporal que
+  da `sniff4hound pair`.
+
+`sniff4hound` sin argumentos muestra un menú: vincular otro equipo, ver el
+código, el estado o abrir la app.
 
 Los ajustes están en `/etc/default/sniff4hound` (host, puerto y
 autenticación). Aplícalos con `sudo systemctl restart sniff4hound`.

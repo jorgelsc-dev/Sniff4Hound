@@ -18,6 +18,7 @@ pub mod fsutil;
 pub mod history;
 pub mod listings;
 pub mod lists;
+pub mod local;
 pub mod macvendor;
 pub mod netutil;
 pub mod packets;
@@ -136,10 +137,96 @@ impl Services {
         });
     }
 
+    /// Opens the local control socket ([`local`]) for the desktop shell and
+    /// the CLI. A failure is reported, not fatal: the console still works
+    /// with the code typed in.
+    pub fn serve_local(&self, config: &Config) -> Option<std::path::PathBuf> {
+        let path = local::server_socket_path(&config.data_dir);
+        let state = Arc::clone(&self.state);
+        let urls = console_urls(config);
+        let exposed = !config.host.is_loopback();
+        let handler: Arc<local::Handler> = Arc::new(move |command: &str| {
+            let auth = &state.auth;
+            let urls = || wsbuilder::Json::Array(urls.iter().map(|u| u.as_str().into()).collect());
+            Some(match command {
+                "code" => wsbuilder::obj! {
+                    "status" => "ok",
+                    "require_auth" => auth.require_auth(),
+                    "code" => auth.code(),
+                },
+                "pair" => match auth.issue_pairing_code() {
+                    Some(code) => wsbuilder::obj! {
+                        "status" => "ok",
+                        "pairing_code" => code,
+                        "expires_in" => auth::PAIRING_TTL.as_secs() as i64,
+                        "exposed" => exposed,
+                        "urls" => urls(),
+                        "ca_path" => api::PUBLIC_CA_PATH,
+                    },
+                    None => wsbuilder::obj! {
+                        "status" => "error",
+                        "code" => "auth_disabled",
+                        "message" => "La autenticación está desactivada (SNIFF4HOUND_REQUIRE_AUTH=0): no hace falta código.",
+                    },
+                },
+                "status" => wsbuilder::obj! {
+                    "status" => "ok",
+                    "version" => api::VERSION,
+                    "require_auth" => auth.require_auth(),
+                    "exposed" => exposed,
+                    "urls" => urls(),
+                },
+                _ => return None,
+            })
+        });
+        match local::serve(&path, handler) {
+            Ok(()) => Some(path),
+            Err(err) => {
+                eprintln!(
+                    "[sniff4hound] socket local desactivado ({}): {err}",
+                    path.display()
+                );
+                None
+            }
+        }
+    }
+
     /// Stops capture and ends every realtime stream.
     pub fn shutdown(&self) {
         self.state.hub.close_all();
         self.state.runtime.shutdown();
+    }
+}
+
+/// Addresses another machine can open the console at: the bound one, or
+/// every routable local address for a wildcard bind.
+pub fn console_urls(config: &Config) -> Vec<String> {
+    if !config.host.is_unspecified() {
+        return vec![format!("{}/", config.base_url())];
+    }
+    let mut addrs: Vec<std::net::IpAddr> = netutil::local_addresses()
+        .iter()
+        .filter_map(|a| a.parse().ok())
+        .filter(|ip: &std::net::IpAddr| match ip {
+            std::net::IpAddr::V4(v4) => !v4.is_loopback() && !v4.is_link_local(),
+            std::net::IpAddr::V6(v6) => {
+                config.host.is_ipv6() && !v6.is_loopback() && (v6.segments()[0] & 0xffc0) != 0xfe80
+            }
+        })
+        .collect();
+    addrs.sort_by_key(|ip| (ip.is_ipv6(), *ip));
+    let urls: Vec<String> = addrs
+        .into_iter()
+        .map(|ip| {
+            let mut c = config.clone();
+            c.host = ip;
+            format!("{}/", c.base_url())
+        })
+        .collect();
+    if urls.is_empty() {
+        vec![format!("{}/", config.base_url())]
+    } else {
+        urls
     }
 }
 

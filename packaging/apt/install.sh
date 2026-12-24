@@ -118,6 +118,19 @@ remove_desktop_shortcut() {
   fi
 }
 
+# A pip install of the retired Python runtime leaves ~/.local/bin/sniff4hound,
+# which comes before /usr/bin in PATH and fails with ModuleNotFoundError.
+# It is the user's file: warn, never delete it.
+warn_stale_python_cli() {
+  home="$(getent passwd "$1" | cut -d: -f6)"
+  [ -n "$home" ] || return 0
+  stale="$home/.local/bin/sniff4hound"
+  if runuser -u "$1" -- grep -qs 'from sniff4hound' "$stale" 2>/dev/null; then
+    warn "$stale es del antiguo paquete Python y tapa /usr/bin/sniff4hound."
+    warn "Quítalo como $1 con: pip uninstall sniff4hound   (o: rm $stale)"
+  fi
+}
+
 operator_user() {
   if [ -n "${SUDO_USER:-}" ] && [ "${SUDO_USER}" != "root" ]; then
     printf '%s' "$SUDO_USER"
@@ -227,8 +240,9 @@ EOF
   if [ -n "$user" ] && getent group sniff4hound >/dev/null; then
     if ! id -nG "$user" | tr ' ' '\n' | grep -qx sniff4hound; then
       usermod -aG sniff4hound "$user"
-      warn "$user añadido al grupo sniff4hound: cierra sesión y vuelve a entrar para usar el escritorio."
+      say "$user añadido al grupo sniff4hound (la app de escritorio y 'sniff4hound pair' ya funcionan)."
     fi
+    warn_stale_python_cli "$user"
   fi
   if [ -n "$user" ] && [ "$shortcut" -eq 1 ]; then
     add_desktop_shortcut "$user"
@@ -240,7 +254,8 @@ EOF
     echo "    Abrir:          menú de aplicaciones → Sniff4Hound (o el icono de la bandeja)"
   fi
   echo "    Consola web:    https://127.0.0.1:${port:-45678}/"
-  echo "    Código acceso:  sudo cat /var/lib/sniff4hound/security-code"
+  echo "    Código acceso:  no hace falta en la app; para otro equipo: sniff4hound pair"
+  echo "    Opciones:       sniff4hound   (menú: vincular, código, estado...)"
   echo "    CA local:       /var/lib/sniff4hound/tls/ca.pem"
   echo "    Servicio:       systemctl status sniff4hound"
   echo "    Actualizar:     sudo apt update && sudo apt upgrade"

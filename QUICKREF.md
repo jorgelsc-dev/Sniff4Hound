@@ -13,13 +13,14 @@ sudo apt update && sudo apt upgrade
 systemctl status sniff4hound
 sudo systemctl restart sniff4hound      # tras editar /etc/default/sniff4hound
 journalctl -u sniff4hound -f
-sniff4hound version | url | ca-path
+sniff4hound                     # menú: vincular, código, estado, abrir
+sniff4hound pair | code | status | open | version | url | ca-path
 ```
 
 ## Acceso
 
 ```bash
-CODE="$(sudo cat /var/lib/sniff4hound/security-code)"
+CODE="$(sniff4hound code)"     # grupo sniff4hound; o: sudo cat /var/lib/sniff4hound/security-code
 CA=/var/lib/sniff4hound/tls/ca.pem
 curl --cacert "$CA" https://127.0.0.1:45678/api/auth/session -H "Authorization: Bearer $CODE"
 curl --cacert "$CA" https://127.0.0.1:45678/api/migration/status -H "Authorization: Bearer $CODE"

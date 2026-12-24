@@ -1432,6 +1432,7 @@ function bootstrap() {
         return activateAuthenticatedSession().then(() => payload);
       }
       if (payload && payload.authenticated) {
+        adoptSessionToken(payload);
         return activateAuthenticatedSession().then(() => payload);
       }
       state.authStatus = "required";
@@ -1468,8 +1469,16 @@ function authenticateSessionToken(rawToken) {
       throw new Error((payload && payload.message) || "Invalid security code");
     }
     setAuthToken(token);
+    adoptSessionToken(payload);
     return activateAuthenticatedSession().then(() => payload);
   });
+}
+
+// A one-time pairing code (`sniff4hound pair`) is answered with a session
+// token: the code is already spent, so later requests must carry the token.
+function adoptSessionToken(payload) {
+  const session = payload && typeof payload.session_token === "string" ? payload.session_token.trim() : "";
+  if (session) setAuthToken(session);
 }
 
 function extractArray(payload) {

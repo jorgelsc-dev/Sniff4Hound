@@ -6,8 +6,10 @@
 //   - puts an icon in the tray/menu with service controls,
 //   - opens one locked-down window on the runtime's HTTPS console,
 //   - trusts exactly the runtime's local CA (pinned from disk) for that origin,
-//   - adds the security code to the runtime's requests, read from
-//     /var/lib/sniff4hound/security-code (group `sniff4hound`).
+//   - adds the security code to the runtime's requests, asked from the
+//     service's local socket (/run/sniff4hound/local.sock, operators of the
+//     `sniff4hound` group), so the console never asks for it here. The
+//     group-readable /var/lib/sniff4hound/security-code is the fallback.
 
 const path = require("node:path");
 const fs = require("node:fs");
@@ -24,6 +26,8 @@ const settings = runtime.resolveSettings();
 let mainWindow = null;
 let tray = null;
 let securityCode = null;
+let codeProblem = "";
+let warnedProblem = "";
 let pinnedCa = null;
 let serviceState = "desconocido";
 let quitting = false;
@@ -34,9 +38,15 @@ if (debugPort && !["0", "false", "off", "no"].includes(debugPort.toLowerCase()))
   app.commandLine.appendSwitch("remote-debugging-address", "127.0.0.1");
 }
 
-function refreshTrust() {
+function refreshCa() {
   pinnedCa = runtime.loadCa(settings.caPath);
-  securityCode = runtime.readSecurityCode(settings.codePath);
+}
+
+async function refreshTrust() {
+  refreshCa();
+  const result = await runtime.obtainSecurityCode(settings);
+  securityCode = result.code;
+  codeProblem = result.problem;
 }
 
 function notify(body) {
@@ -64,8 +74,11 @@ async function updateServiceState() {
   const result = await systemctl(["is-active", SERVICE]);
   const next = result.out || "inactive";
   if (next !== serviceState) {
+    const started = next === "active" && serviceState !== "active";
     serviceState = next;
     buildTrayMenu();
+    // A restart brings a new code.
+    if (started) await syncSecurityCode();
   }
   return serviceState;
 }
@@ -78,7 +91,7 @@ function showWindow() {
 }
 
 async function showConsole() {
-  refreshTrust();
+  await refreshTrust();
   showWindow();
   const state = await updateServiceState();
   // The health probe goes through the same pinned-CA session as the window.
@@ -91,9 +104,10 @@ async function showConsole() {
     mainWindow.loadFile(OFFLINE_PAGE, { query: { reason: problem, origin: settings.origin } });
     return;
   }
-  if (!securityCode) {
+  if (!securityCode && codeProblem === "forbidden" && warnedProblem !== codeProblem) {
     // The console still works: it asks for the code itself.
-    notify("Tu usuario no puede leer el código de seguridad. Añádelo al grupo sniff4hound y vuelve a iniciar sesión.");
+    warnedProblem = codeProblem;
+    notify("Tu usuario no está en el grupo sniff4hound, así que la consola pedirá el código. Añádelo con: sudo usermod -aG sniff4hound $USER");
   }
   mainWindow.loadURL(`${settings.origin}/`).catch(() => {
     mainWindow.loadFile(OFFLINE_PAGE, { query: { reason: "connect", origin: settings.origin } });
@@ -189,7 +203,7 @@ function installSessionPolicy() {
     const isRuntimeHost = request.hostname === settings.host.replace(/^\[|\]$/g, "") ||
       (request.hostname === "localhost" && settings.host === "127.0.0.1");
     if (!isRuntimeHost) return callback(-3);
-    if (!pinnedCa) refreshTrust();
+    if (!pinnedCa) refreshCa();
     callback(runtime.verifyLeaf(request.certificate.data, pinnedCa, request.hostname) ? 0 : -2);
   });
   ses.webRequest.onBeforeSendHeaders((details, callback) => {
@@ -206,16 +220,21 @@ function installSessionPolicy() {
   ses.setPermissionCheckHandler((_wc, permission) => permission === "clipboard-sanitized-write");
 }
 
+// Picks up a new code and reloads an open console that used the old one
+// (or none).
+async function syncSecurityCode() {
+  const before = securityCode;
+  await refreshTrust();
+  if (securityCode && before !== securityCode && mainWindow && !isOfflinePage(mainWindow.webContents.getURL())) {
+    mainWindow.webContents.reload();
+  }
+}
+
 function watchSecurityCode() {
-  // The runtime writes a new code on every start.
+  // The runtime writes a new code on every start; stat() works even when
+  // this user cannot read the file.
   try {
-    fs.watchFile(settings.codePath, { interval: 2000 }, () => {
-      const before = securityCode;
-      refreshTrust();
-      if (before && securityCode && before !== securityCode && mainWindow && !isOfflinePage(mainWindow.webContents.getURL())) {
-        mainWindow.webContents.reload();
-      }
-    });
+    fs.watchFile(settings.codePath, { interval: 2000 }, () => { syncSecurityCode(); });
   } catch {
     // Missing directory: the offline page explains it.
   }
@@ -233,10 +252,10 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on("second-instance", () => showConsole());
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
     Menu.setApplicationMenu(null);
     installSessionPolicy();
-    refreshTrust();
+    await refreshTrust();
     watchSecurityCode();
     try {
       tray = new Tray(ICON);

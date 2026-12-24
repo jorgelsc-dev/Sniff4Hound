@@ -43,7 +43,8 @@ opcional.
 | Módulo | Responsabilidad |
 | --- | --- |
 | `config.rs` | Variables `SNIFF4HOUND_*` y rutas por defecto |
-| `auth.rs` | Código de seguridad, `/api/auth/session`, backoff |
+| `auth.rs` | Código de seguridad, `/api/auth/session`, backoff, códigos de vinculación y tokens de sesión |
+| `local.rs` | Socket de control `/run/sniff4hound/local.sock` (SO_PEERCRED, grupo `sniff4hound`) para el shell y el CLI |
 | `tls_store.rs` | CA persistente y opciones TLS |
 | `api.rs` | Registro de rutas; `PORTED_ENDPOINTS` |
 | `error.rs` | Contrato de errores de Python y lectura del cuerpo JSON |

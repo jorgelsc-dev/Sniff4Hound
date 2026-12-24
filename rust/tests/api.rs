@@ -1106,3 +1106,57 @@ fn feeds_push_their_listing() {
     services.shutdown();
     std::fs::remove_dir_all(data).unwrap();
 }
+
+#[test]
+fn local_socket_pairs_a_browser_without_the_code() {
+    let data = temp_dir("pairing");
+    let config = Config {
+        host: "127.0.0.1".parse().unwrap(),
+        port: 0,
+        data_dir: data.clone(),
+        web_dir: None,
+        require_auth: true,
+        security_code: Some(CODE.into()),
+        db_path: None,
+    };
+    let (app, services) =
+        build_runtime(&config, CODE.into(), open_store(&config).unwrap()).unwrap();
+    let app = app.finalize();
+    services.attach(&app);
+    let socket = services.serve_local(&config).expect("local socket");
+    // The desktop shell gets the code from the socket instead of the file.
+    let code = sniff4hound::local::request(&socket, "code").unwrap();
+    assert_eq!(code.get("code").and_then(Json::as_str), Some(CODE));
+    let status = sniff4hound::local::request(&socket, "status").unwrap();
+    assert_eq!(status.get("exposed").and_then(Json::as_bool), Some(false));
+    let pair = sniff4hound::local::request(&socket, "pair").unwrap();
+    let pairing = pair
+        .get("pairing_code")
+        .and_then(Json::as_str)
+        .unwrap()
+        .to_string();
+    assert_ne!(pairing, CODE);
+    // On its own the pairing code opens nothing...
+    assert_eq!(get(&app, "/api/runtime/", Some(&pairing)).0, 401);
+    // ...it is spent once for a session token.
+    let (status, body, _) = get(&app, "/api/auth/session", Some(&pairing));
+    assert_eq!(status, 200);
+    let body = json(&body);
+    assert_eq!(
+        body.get("authenticated").and_then(Json::as_bool),
+        Some(true)
+    );
+    let session = body
+        .get("session_token")
+        .and_then(Json::as_str)
+        .unwrap()
+        .to_string();
+    assert_eq!(get(&app, "/api/runtime/", Some(&session)).0, 200);
+    let again = json(&get(&app, "/api/auth/session", Some(&pairing)).1);
+    assert_eq!(
+        again.get("authenticated").and_then(Json::as_bool),
+        Some(false)
+    );
+    services.shutdown();
+    let _ = std::fs::remove_dir_all(&data);
+}
