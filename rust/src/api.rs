@@ -19,7 +19,7 @@ use crate::realtime::{self, Hub, Session};
 use crate::runtime::{Runtime, ENGINES};
 use crate::store::{self, utc_now, Store, DETECTION_IP_SCOPES};
 use crate::web::{secure, WebRoot};
-use crate::{alerts, feeds, monitors, retention, settings};
+use crate::{alerts, export, feeds, logs, monitors, retention, settings};
 
 /// Package version: the Debian version when built by packaging/deb/build.sh.
 pub const VERSION: &str = match option_env!("SNIFF4HOUND_BUILD_VERSION") {
@@ -238,6 +238,41 @@ pub const PORTED_ENDPOINTS: &[(&str, &str, &str)] = &[
         "GET/POST/PUT/DELETE",
         "/api/catalog/banner-rules/",
         "Rulesets: list, create, update or delete custom ones.",
+    ),
+    (
+        "GET",
+        "/api/export/",
+        "Available IOC export datasets, formats and column sets.",
+    ),
+    (
+        "GET",
+        "/api/export/alerts",
+        "Monitor hits as indicators (rule, severity, 5-tuple, first/last seen). ?format=csv|json",
+    ),
+    (
+        "GET",
+        "/api/export/endpoints",
+        "Observed IPs with hit counts, worst severity and the rules that flagged them. ?format=csv|json",
+    ),
+    (
+        "GET",
+        "/api/export/flows",
+        "Conversations (5-tuple) with packet/byte counts and observed banners. ?format=csv|json",
+    ),
+    (
+        "GET",
+        "/api/export/domains",
+        "Domains seen in DNS/TLS-SNI/HTTP traffic, with address and port. ?format=csv|json",
+    ),
+    (
+        "GET/POST",
+        "/api/logs/config",
+        "Log level, rotation size and backups, retention days and slow-statement threshold.",
+    ),
+    (
+        "GET",
+        "/api/logs/tail",
+        "Last records of the web or capture log. ?source=web|capture&lines=200&level=WARNING.",
     ),
 ];
 
@@ -672,6 +707,11 @@ fn get_result(s: &State, r: &Request, data: &Json) -> Json {
     match app.router.find(&path, "GET") {
         Some((route, _)) if route.kind == wsbuilder::RouteKind::Api => {}
         Some(_) => return fail(405, "route does not answer GET as an API"),
+        // Same answer as the HTTP fallback, so the console tells a route
+        // not migrated yet apart from a wrong path.
+        None if is_api_path(&path) => {
+            return fail(501, "Este endpoint aún no se ha migrado al runtime Rust")
+        }
         None => return fail(404, "no such route"),
     }
     let mut query = Vec::new();
@@ -1128,7 +1168,8 @@ fn register_detection_routes(app: &mut App, state: &Arc<State>) {
             let offset = listings::parse_offset(r.query_param("offset"))?;
             let since = listings::parse_since_window(r.query_param("since").unwrap_or(""))?;
             let severity = r.query_param("severity").unwrap_or("").trim().to_string();
-            let (rows, total) = alerts::recent_alerts(&s.store, limit, offset, &since, &severity)?;
+            let (rows, total) =
+                alerts::recent_alerts(&s.store, limit, offset, &since, &severity, "")?;
             Ok(listing_response(rows, total, offset))
         }),
     );
@@ -1149,6 +1190,60 @@ fn register_detection_routes(app: &mut App, state: &Arc<State>) {
                 return Ok(obj! { "status" => "ok" });
             }
             monitors::save_ruleset(&s.store, &payload)
+        }),
+    );
+}
+
+/// IOC export and the runtime log (Python `export.py`, `log_setup.py`).
+fn register_export_and_log_routes(app: &mut App, state: &Arc<State>) {
+    app.api_methods(
+        "/api/export/",
+        &["GET"],
+        json_route(state, |_, _| Ok(export::index())),
+    );
+    for (dataset, _) in export::DATASETS {
+        app.api_methods(
+            &format!("/api/export/{dataset}"),
+            &["GET"],
+            listing_route(state, move |s, r| {
+                let fmt = export::normalize_format(r.query_param("format").unwrap_or(""))?;
+                let query = export::Query {
+                    limit: listings::parse_limit(
+                        r.query_param("limit"),
+                        5000,
+                        listings::API_MAX_LIMIT,
+                    )?,
+                    offset: listings::parse_offset(r.query_param("offset"))?,
+                    since: listings::parse_since_window(r.query_param("since").unwrap_or(""))?,
+                    severity: r.query_param("severity").unwrap_or("").trim().to_string(),
+                    search: r.query_param("search").unwrap_or("").trim().to_string(),
+                    proto: r.query_param("proto").unwrap_or("").trim().to_string(),
+                };
+                let payload = export::build(&s.store, dataset, &query)?;
+                Ok(export::response(&payload, dataset, fmt))
+            }),
+        );
+    }
+    app.api_methods(
+        "/api/logs/config",
+        &["GET", "POST"],
+        json_route(state, |s, r| {
+            if is_post(r) {
+                logs::set_config(&s.store, &read_json_body(r)?)
+            } else {
+                Ok(logs::config(&s.store)?.to_json())
+            }
+        }),
+    );
+    app.api_methods(
+        "/api/logs/tail",
+        &["GET"],
+        json_route(state, |_, r| {
+            logs::tail_json(
+                r.query_param("source").unwrap_or(""),
+                r.query_param("lines"),
+                r.query_param("level").unwrap_or(""),
+            )
         }),
     );
 }
@@ -1461,6 +1556,7 @@ pub fn register(app: &mut App, state: &Arc<State>) {
     register_store_routes(app, state);
     register_listing_routes(app, state);
     register_detection_routes(app, state);
+    register_export_and_log_routes(app, state);
 
     let fallback_state = Arc::clone(state);
     app.fallback(move |request: &Request| {

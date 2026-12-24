@@ -52,15 +52,15 @@ fn seed_catalog(store: &sniff4hound::store::Store) {
     let started = std::time::Instant::now();
     match sniff4hound::monitors::seed(store) {
         Ok(r) if r.skipped => {}
-        Ok(r) => eprintln!(
-            "[sniff4hound] catálogo integrado: {} nuevos, {} actualizados, {} retirados, {} reglas ({} ms)",
+        Ok(r) => sniff4hound::log_info!(
+            "catálogo integrado: {} nuevos, {} actualizados, {} retirados, {} reglas ({} ms)",
             r.inserted,
             r.updated,
             r.pruned,
             r.rulesets,
             started.elapsed().as_millis()
         ),
-        Err(err) => eprintln!("[sniff4hound] no se pudo sembrar el catálogo de monitores: {err}"),
+        Err(err) => sniff4hound::log_error!("no se pudo sembrar el catálogo de monitores: {err}"),
     }
     release_freed_memory();
 }
@@ -81,9 +81,19 @@ fn release_freed_memory() {
 #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
 fn release_freed_memory() {}
 
+/// The runtime's NDJSON log (`/api/logs/*`); stderr alone if it cannot start.
+fn start_log(config: &Config, store: &sniff4hound::store::Store) {
+    let dir = sniff4hound::logs::default_dir(&config.data_dir);
+    let settings = sniff4hound::logs::config(store).unwrap_or_default();
+    if let Err(err) = sniff4hound::logs::init(&dir, &settings) {
+        eprintln!("[sniff4hound] log en {} desactivado: {err}", dir.display());
+    }
+}
+
 fn serve(config: Config) -> Result<(), String> {
     let code = prepare_security_code(&config)?;
     let store = open_store(&config)?;
+    start_log(&config, &store);
     seed_catalog(&store);
     let stop = Arc::new(AtomicBool::new(false));
     let sweeper = retention::spawn_sweeper(
@@ -98,18 +108,14 @@ fn serve(config: Config) -> Result<(), String> {
     let server = Server::bind(app, addr, ServerConfig::default())
         .map_err(|e| format!("no se pudo escuchar en {addr}: {e}"))?;
     server.install_signal_handlers();
-    eprintln!(
-        "[sniff4hound] runtime Rust {} en {}",
-        api::VERSION,
-        config.base_url()
-    );
-    eprintln!(
-        "[sniff4hound] CA local: {}",
+    sniff4hound::log_info!("runtime Rust {} en {}", api::VERSION, config.base_url());
+    sniff4hound::log_info!(
+        "CA local: {}",
         tls_store::ca_files(&config.tls_dir()).cert.display()
     );
     if config.require_auth && config.security_code.is_none() {
-        eprintln!(
-            "[sniff4hound] código de seguridad en {}",
+        sniff4hound::log_info!(
+            "código de seguridad en {}",
             config.security_code_path().display()
         );
     }

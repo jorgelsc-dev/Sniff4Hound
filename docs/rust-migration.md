@@ -39,7 +39,7 @@ sniff4hound.service (root, capacidades de red)      sniff4hound-desktop (operado
 | 1 | Crate, HTTPS con CA persistente, código de seguridad con backoff, consola estática, `/api/auth/session`, `/publicca`, `/api/hello`, `/api/echo`, `/api/endpoints/`; paquetes `.deb`, shell Electron, repo APT e `install.sh` | hecho |
 | 2a | Persistencia en el ORM de wsbuilder (`store.rs`): esquema completo de Python sobre el mismo `Sniff4Hound.db`, `runtime_config`, contrato de errores (`error.rs`), blacklist/whitelist (`lists.rs`), ubicación declarada, ámbitos de detección, configuración del historial y `/api/data/storage` | hecho |
 | 2b | Ciclo de vida de los datos (`retention.rs`): política de retención con barrido periódico, `/api/data/clear/`, `/compact/`, `/api/history/clear` y conversión al arrancar de bases `auto_vacuum=NONE`; ajustes de captura (`settings.rs`): límites, pipeline y exclusiones | hecho |
-| 2c | Exportación (`/api/export/*`) y logs (`/api/logs/*`): dependen de los listados de las fases 3 y 4 y del registro del runtime | pendiente |
+| 2c | Exportación CSV/JSON de alertas, endpoints, flujos y dominios (`export.rs`, `/api/export/*`) y registro propio del runtime en NDJSON con rotación (`logs.rs`, `/api/logs/config`, `/api/logs/tail`). Un solo proceso reparte por módulo entre `web.ndjson` y `capture.ndjson`; stderr sigue yendo al journal | hecho |
 | 3a | Captura `AF_PACKET` por interfaz (`capture.rs`), decodificación L2–L4 con DNS, línea HTTP + Host y SNI TLS (`decode.rs`), caché acotada y jobs de proceso con whitelist, ámbitos y exclusiones (`sniffer.rs`), persistencia de paquetes, flujos, tags, payloads y catálogos de dominios/rutas (`packets.rs`), `/api/runtime/`, `/api/pipeline/reset` y canal en tiempo real SSE con ticket (`realtime.rs`) | hecho |
 | 3b | Decoders de aplicación (`appdecode.rs`: TLS, SSH, HTTP, NTP, SMB, LDAP, LLDP… y DHCP, SNMP, Modbus, MQTT, NBNS, Syslog, TFTP, RADIUS, DNP3), facetas por protocolo (`facets.rs`), listados (`/ports/`, `/banners/`, `/tags/`, `/targets/`, `/api/domains/`, `/api/paths/`, `/api/intel/ips/`, `/api/protocols/snapshot/`) y feeds en tiempo real (`?feed=`, `subscribe_protocol_snapshot`). Quedan los feeds dashboard, analytics, map y soc; `/ws/` no se porta (la consola no usa WebSocket) | hecho |
 | 4a | Historial DNS/ARP (`history.rs`): recorder agregado que ve cada paquete antes de la detección, eventos ARP, fabricante IEEE (`macvendor.rs`) y dominio base por la PSL (`domains.rs`), y `/api/history/{dns,arp,arp/devices,arp/events}/` | hecho |
@@ -64,7 +64,7 @@ packaging/deb/build.sh          # dist/apt/*.deb
 
 Variables: `SNIFF4HOUND_HOST`, `SNIFF4HOUND_PORT` (45678),
 `SNIFF4HOUND_DATA_DIR`, `SNIFF4HOUND_WEB_DIR`, `SNIFF4HOUND_REQUIRE_AUTH`,
-`SNIFF4HOUND_SECURITY_CODE`, `SNIFF4HOUND_DB_PATH` (por defecto
+`SNIFF4HOUND_SECURITY_CODE`, `SNIFF4HOUND_LOG_DIR` (`<data>/logs`), `SNIFF4HOUND_DB_PATH` (por defecto
 `<data>/Sniff4Hound.db`; una ruta relativa cuelga del directorio de datos) y
 `SNIFF4HOUND_RETENTION_DAYS` (7), `_ALERT_DAYS` (30), `_MAX_PACKETS` (200000) e
 `_INTERVAL_SECONDS` (60), que la consola puede sobrescribir. Captura:

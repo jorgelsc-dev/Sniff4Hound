@@ -272,11 +272,11 @@ impl Runtime {
             return AutoStart::Waiting(missing);
         }
         if !self.auto_start {
-            eprintln!("[sniff4hound] reanudando la captura que estaba activa");
+            crate::log_info!("reanudando la captura que estaba activa");
         }
         for name in engines {
             if let Err(err) = self.start_engine(name) {
-                eprintln!("[sniff4hound] arranque automático: {err:?}");
+                crate::log_warn!("arranque automático: {err:?}");
             }
         }
         self.finish();

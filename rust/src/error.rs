@@ -39,7 +39,7 @@ impl ApiError {
             ApiError::NotFound(message) => error_response(404, "not_found", &message),
             ApiError::NotImplemented(message) => error_response(501, "not_implemented", &message),
             ApiError::Internal(detail) => {
-                eprintln!("[sniff4hound] error interno: {detail}");
+                crate::log_error!("error interno: {detail}");
                 error_response(500, "internal_error", "Error interno del runtime")
             }
         }

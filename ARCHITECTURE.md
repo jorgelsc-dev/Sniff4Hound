@@ -63,7 +63,9 @@ opcional.
 | `monitors.rs` | Catálogo integrado (`data/builtin_monitors.json`), seed por digest, CRUD de monitores y rulesets, configuración |
 | `detect.rs` | Evaluación del catálogo con índice Aho-Corasick (`ahocorasick.rs`), `Detector` con recarga en segundo plano, `describe_match` |
 | `anomaly.rs` | Detectores con estado: ARP spoof, ICMP/SYN/DNS flood, port scan, fuerza bruta, DHCP rogue y umbral genérico |
-| `alerts.rs` | Alertas recientes y paquetes por monitor |
+| `alerts.rs` | Alertas recientes (con búsqueda por entidad exacta) y paquetes por monitor |
+| `export.rs` | Exportación CSV/JSON de alertas, endpoints, flujos y dominios, CSV a prueba de fórmulas |
+| `logs.rs` | Registro NDJSON con rotación y retención, nivel en caliente, tail y macros `log_*!` |
 | `history.rs` | Historial DNS/ARP: observaciones, recorder agregado con su hilo, eventos ARP y listados |
 | `macvendor.rs` | Fabricante IEEE de una MAC (`data/mac_vendors.json`) y su predicado de búsqueda |
 | `domains.rs` | Dominio base y subdominio por la Public Suffix List (`data/public_suffix_list.dat`) |

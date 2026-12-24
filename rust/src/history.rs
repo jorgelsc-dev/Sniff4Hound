@@ -580,8 +580,8 @@ impl HistoryRecorder {
                 p.mem.learn(&ip, &mac);
             }
             p.counters.arp_state_resets += 1;
-            eprintln!(
-                "[sniff4hound] memoria ARP del historial al límite ({} pares): se reinicia y consulta la base",
+            crate::log_warn!(
+                "memoria ARP del historial al límite ({} pares): se reinicia y consulta la base",
                 self.arp_state_limit
             );
         }
@@ -774,9 +774,7 @@ impl HistoryRecorder {
             }
             Err(err) => {
                 lock(&self.pending).counters.write_errors += 1;
-                eprintln!(
-                    "[sniff4hound] no se pudo guardar el historial DNS/ARP; se reintenta: {err}"
-                );
+                crate::log_error!("no se pudo guardar el historial DNS/ARP; se reintenta: {err}");
                 let keep = self.max_pending * 4;
                 tail(&mut dns, keep);
                 tail(&mut arp, keep);
@@ -848,7 +846,7 @@ fn run(weak: Weak<HistoryRecorder>) {
         if last_prune.elapsed() >= PRUNE_INTERVAL {
             last_prune = Instant::now();
             if let Err(err) = retention::prune_history(&me.store) {
-                eprintln!("[sniff4hound] no se pudo podar el historial DNS/ARP: {err:?}");
+                crate::log_error!("no se pudo podar el historial DNS/ARP: {err:?}");
             }
         }
     }

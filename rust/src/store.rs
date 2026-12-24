@@ -331,9 +331,9 @@ pub fn utc_now() -> String {
 
 /// `O_NOFOLLOW` (it differs between architectures; std has no constant).
 #[cfg(any(target_arch = "aarch64", target_arch = "arm"))]
-const O_NOFOLLOW: i32 = 0o100000;
+pub(crate) const O_NOFOLLOW: i32 = 0o100000;
 #[cfg(not(any(target_arch = "aarch64", target_arch = "arm")))]
-const O_NOFOLLOW: i32 = 0o400000;
+pub(crate) const O_NOFOLLOW: i32 = 0o400000;
 const O_NONBLOCK: i32 = 0o4000;
 
 fn refuse(file: &Path, why: &str) -> std::io::Error {

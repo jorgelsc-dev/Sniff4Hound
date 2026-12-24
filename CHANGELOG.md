@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Fase 2c de la migración a Rust: exportación y logs.
+  - Vuelve «Exportar indicadores»: `/api/export/{alerts,endpoints,flows,domains}` en CSV o JSON. Las celdas que parecen fórmulas llevan delante un `'`, y la búsqueda de alertas es por IP o dominio exactos.
+  - Vuelve el panel «Logs» de Ajustes: el runtime escribe `logs/web.ndjson` y `logs/capture.ndjson` en la carpeta de datos, con rotación por tamaño, copias y retención. El nivel cambia sin reiniciar. El journal sigue recibiendo las mismas líneas.
+  - Un endpoint aún no migrado pedido por el stream en tiempo real responde 501, como por HTTP, en vez de «no such route».
 - Fase 4b de la migración a Rust: detección.
   - Vuelven las alertas. Cada paquete no silenciado pasa por los rulesets, el catálogo integrado de monitores (29 465, 18 032 activos por defecto) y los detectores de anomalías. Con `persist_mode=alerts` se guardan las alertas, con sus tags `monitor`/`monitor_id`/`detail` y, si la retención raw está activa, sus bytes.
   - Vuelven `/api/monitors/` (con `stats`, `traffic/`, `toggle`, `config` y `packets/`), `/api/alerts/recent` y `/api/catalog/banner-rules/`.

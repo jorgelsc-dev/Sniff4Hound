@@ -648,6 +648,16 @@ fn realtime_commands_answer_on_the_stream() {
             .and_then(Json::as_str),
         Some("alerts")
     );
+    for (id, route, status) in [("8", "/api/charts/analytics", 501), ("9", "/nope", 404)] {
+        let body = format!(r#"{{"action":"get","id":"{id}","path":"{route}"}}"#);
+        send(&app, "POST", &path, &body);
+        let got = event(chunks.next().unwrap());
+        assert_eq!(
+            got.get("status").and_then(Json::as_i64),
+            Some(status),
+            "{route}"
+        );
+    }
 
     // A runtime change is broadcast to the stream.
     send(&app, "POST", "/api/runtime/", r#"{"action":"stop"}"#);
@@ -1365,9 +1375,109 @@ fn monitors_rulesets_and_alerts_over_http() {
     let (_, text, _) = get(&app, "/api/monitors/stats", Some(CODE));
     assert_eq!(json(&text).get("total").and_then(Json::as_i64), Some(1));
 
+    // Exports: the alert grouped once, found by its exact address.
+    let (status, text, _) = get(&app, "/api/export/", Some(CODE));
+    assert_eq!(status, 200, "{text}");
+    let index = json(&text);
+    assert!(index.get("fields").unwrap().get("flows").is_some());
+    let (status, text, headers) = get(
+        &app,
+        "/api/export/alerts?format=csv&search=93.184.216.34",
+        Some(CODE),
+    );
+    assert_eq!(status, 200, "{text}");
+    assert_eq!(headers.get("Content-Type"), Some("text/csv; charset=utf-8"));
+    assert!(headers
+        .get("Content-Disposition")
+        .unwrap()
+        .starts_with("attachment; filename=\"sniff4hound-alerts-"));
+    assert_eq!(text.lines().count(), 2, "{text}");
+    assert!(text.contains("custom-evil"), "{text}");
+    let (_, text, _) = get(&app, "/api/export/alerts?search=93.184.216.3", Some(CODE));
+    assert_eq!(json(&text).get("count").and_then(Json::as_i64), Some(0));
+    let (status, _, _) = get(&app, "/api/export/alerts?search=bad..domain", Some(CODE));
+    assert_eq!(status, 400);
+    assert_eq!(
+        get(&app, "/api/export/alerts?format=xml", Some(CODE)).0,
+        400
+    );
+    for dataset in ["endpoints", "flows", "domains"] {
+        let (status, text, _) = get(&app, &format!("/api/export/{dataset}"), Some(CODE));
+        assert_eq!(status, 200, "{dataset}: {text}");
+        let body = json(&text);
+        assert_eq!(body.get("dataset").and_then(Json::as_str), Some(dataset));
+        assert_eq!(body.get("partial").and_then(Json::as_bool), Some(false));
+        assert!(body.get("rows").and_then(Json::as_array).is_some());
+    }
+    let (_, text, _) = get(&app, "/api/export/endpoints", Some(CODE));
+    let endpoints = json(&text);
+    let rows = endpoints.get("rows").and_then(Json::as_array).unwrap();
+    let remote = rows
+        .iter()
+        .find(|r| r.get("ip").and_then(Json::as_str) == Some("93.184.216.34"))
+        .expect("endpoint row");
+    assert_eq!(remote.get("alert_count").and_then(Json::as_i64), Some(1));
+    assert_eq!(
+        remote.get("max_severity").and_then(Json::as_str),
+        Some("high")
+    );
+
     assert_eq!(
         send(&app, "DELETE", "/api/monitors/", r#"{"id":"custom-evil"}"#).0,
         200
     );
     assert_eq!(send(&app, "DELETE", "/api/monitors/", "{}").0, 400);
+}
+
+#[test]
+fn log_settings_and_tail() {
+    let (app, data) = app("logs", true);
+    let (status, text, _) = get(&app, "/api/logs/config", Some(CODE));
+    assert_eq!(status, 200);
+    assert_eq!(
+        text,
+        r#"{"level":"INFO","max_mb":20,"backups":5,"retention_days":14,"slow_ms":200}"#
+    );
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/api/logs/config",
+        r#"{"level":"debug","backups":"3"}"#,
+    );
+    assert_eq!(status, 200, "{}", body.dump());
+    assert_eq!(body.get("level").and_then(Json::as_str), Some("DEBUG"));
+    assert_eq!(body.get("backups").and_then(Json::as_i64), Some(3));
+    let (_, text, _) = get(&app, "/api/logs/config", Some(CODE));
+    assert!(text.contains(r#""backups":3"#), "{text}");
+    for bad in [
+        r#"{"level":"TRACE"}"#,
+        r#"{"max_mb":0}"#,
+        r#"{"slow_ms":true}"#,
+        r#"{"backups":"x"}"#,
+    ] {
+        assert_eq!(send(&app, "POST", "/api/logs/config", bad).0, 400, "{bad}");
+    }
+
+    sniff4hound::logs::init(&data.join("logs"), &Default::default()).unwrap();
+    sniff4hound::logs::emit(
+        sniff4hound::logs::Level::Warning,
+        "sniff4hound::sniffer",
+        1,
+        "capture marker".into(),
+        Vec::new(),
+    );
+    sniff4hound::log_info!("web marker");
+    let (status, text, _) = get(&app, "/api/logs/tail?source=capture&lines=50", Some(CODE));
+    assert_eq!(status, 200, "{text}");
+    assert!(text.contains("capture marker"), "{text}");
+    assert!(!text.contains("web marker"), "{text}");
+    let (_, text, _) = get(&app, "/api/logs/tail?source=web&level=WARNING", Some(CODE));
+    assert!(!text.contains("web marker"), "{text}");
+    let (_, text, _) = get(&app, "/api/logs/tail", Some(CODE));
+    let tail = json(&text);
+    assert_eq!(tail.get("source").and_then(Json::as_str), Some("web"));
+    assert!(text.contains("web marker"), "{text}");
+    assert_eq!(get(&app, "/api/logs/tail?source=bad", Some(CODE)).0, 400);
+    assert_eq!(get(&app, "/api/logs/tail?level=TRACE", Some(CODE)).0, 400);
+    assert!(data.join("logs/web.ndjson").exists());
 }

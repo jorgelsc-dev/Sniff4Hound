@@ -162,7 +162,7 @@ fn error_text(err: ApiError) -> String {
         | ApiError::NotImplemented(m) => m,
         // The database detail goes to the log, never to the client.
         ApiError::Internal(detail) => {
-            eprintln!("[sniff4hound] feed: error interno: {detail}");
+            crate::log_error!("feed: error interno: {detail}");
             "Error interno del runtime".into()
         }
     };
