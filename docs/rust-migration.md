@@ -92,6 +92,13 @@ además un chroot sobre un tmpfs propio (ver
 - **El código de seguridad se renueva en cada arranque**. Se escribe en
   `/var/lib/sniff4hound/security-code` (0640, grupo `sniff4hound`), y el shell
   vigila el archivo y recarga.
+- **La app de escritorio y el CLI piden el código al socket local**
+  `/run/sniff4hound/local.sock` (0666). Cada conexión se comprueba por
+  `SO_PEERCRED` contra `/etc/passwd` y `/etc/group`: el grupo vale sin volver a
+  iniciar sesión. `pair` emite códigos de un solo uso (10 min) que
+  `/api/auth/session` cambia por un token de sesión. Se descartó confiar en
+  loopback sin código, porque cualquier proceso local leería el tráfico
+  capturado.
 - **La CA local dura 10 años** y se guarda (`ca.key` 0600). wsbuilder rota la
   hoja en memoria cada día.
 - **Mismo archivo y esquema SQLite que Python** (`Sniff4Hound.db`): una

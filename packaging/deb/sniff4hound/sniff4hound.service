@@ -14,6 +14,9 @@ Restart=on-failure
 RestartSec=3
 StateDirectory=sniff4hound
 StateDirectoryMode=0755
+# Control socket for the desktop shell and the CLI (access checked by uid).
+RuntimeDirectory=sniff4hound
+RuntimeDirectoryMode=0755
 UMask=0022
 
 # Capture needs raw sockets; nothing else of root is kept.

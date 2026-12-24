@@ -74,8 +74,11 @@ Variables: `SNIFF4HOUND_HOST`, `SNIFF4HOUND_PORT` (45678), `SNIFF4HOUND_DATA_DIR
 
 El servicio genera un código de seguridad de 8 caracteres en cada arranque,
 en `/var/lib/sniff4hound/security-code` (grupo `sniff4hound`). La consola lo
-envía como `Authorization: Bearer <código>`, y el shell de escritorio lo hace
-solo. Varios intentos fallidos bloquean temporalmente al origen.
+envía como `Authorization: Bearer <código>`. La app de escritorio no lo pide:
+lo obtiene del socket local del servicio. Para otro navegador o equipo,
+`sniff4hound pair` da un código temporal de un solo uso. `sniff4hound` sin
+argumentos muestra un menú con estas opciones. Varios intentos fallidos
+bloquean temporalmente al origen.
 
 ## Documentación
 

@@ -11,6 +11,12 @@ const DEFAULT_HOST = "127.0.0.1";
 const DEFAULT_PORT = 45678;
 const DATA_DIR = "/var/lib/sniff4hound";
 const DEFAULTS_FILE = "/etc/default/sniff4hound";
+// The service's control socket (RuntimeDirectory=sniff4hound). It answers
+// operators by uid, read from /etc/group on each connection, so it works
+// right after install.sh adds the user, before they log in again.
+const LOCAL_SOCKET = "/run/sniff4hound/local.sock";
+const LOCAL_TIMEOUT_MS = 3000;
+const MAX_REPLY_BYTES = 64 * 1024;
 const CODE_PATTERN = /^[A-Za-z0-9]{8}$/;
 
 // KEY=VALUE lines as written for systemd's EnvironmentFile (quotes optional).
@@ -52,6 +58,7 @@ function resolveSettings(env = process.env, defaultsText = readText(DEFAULTS_FIL
     origin: `https://${shownHost}:${port}`,
     caPath: `${dataDir}/tls/ca.pem`,
     codePath: `${dataDir}/security-code`,
+    socketPath: pick("SNIFF4HOUND_LOCAL_SOCKET") || LOCAL_SOCKET,
   };
 }
 
@@ -97,12 +104,60 @@ function readSecurityCode(codePath) {
   return CODE_PATTERN.test(code) ? code : null;
 }
 
+// One command to the local socket; resolves with its JSON reply, or null
+// when the socket is missing, slow or answers garbage.
+function requestLocal(socketPath, command, timeoutMs = LOCAL_TIMEOUT_MS) {
+  return new Promise((resolve) => {
+    let done = false;
+    let text = "";
+    const finish = (value) => {
+      if (done) return;
+      done = true;
+      socket.destroy();
+      resolve(value);
+    };
+    const socket = net.createConnection({ path: socketPath });
+    socket.setEncoding("utf8");
+    socket.setTimeout(timeoutMs, () => finish(null));
+    socket.on("connect", () => socket.write(`${command}\n`));
+    socket.on("data", (chunk) => {
+      text += chunk;
+      if (text.length > MAX_REPLY_BYTES) finish(null);
+    });
+    socket.on("error", () => finish(null));
+    socket.on("end", () => {
+      try {
+        const reply = JSON.parse(text.trim());
+        finish(reply && typeof reply === "object" ? reply : null);
+      } catch {
+        finish(null);
+      }
+    });
+  });
+}
+
+// The code to send for this desktop user: from the socket, else from the
+// group-readable file. `problem` is "forbidden" when the service refused
+// this user, so the shell can say how to fix it.
+async function obtainSecurityCode(settings) {
+  const reply = await requestLocal(settings.socketPath, "code");
+  if (reply && reply.status === "ok") {
+    if (reply.require_auth === false) return { code: null, problem: "" };
+    if (CODE_PATTERN.test(String(reply.code || ""))) return { code: reply.code, problem: "" };
+  }
+  const fromFile = readSecurityCode(settings.codePath);
+  if (fromFile) return { code: fromFile, problem: "" };
+  return { code: null, problem: reply && reply.code === "forbidden" ? "forbidden" : "unavailable" };
+}
+
 module.exports = {
   DEFAULT_PORT,
   isRuntimeUrl,
   loadCa,
+  obtainSecurityCode,
   parseEnvFile,
   readSecurityCode,
+  requestLocal,
   resolveSettings,
   verifyLeaf,
 };

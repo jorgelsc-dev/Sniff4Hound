@@ -1,8 +1,13 @@
 //! Security-code authentication, same contract as the Python runtime:
 //! `Authorization: Bearer <code>` (or `X-Security-Code`) with an 8-character
 //! alphanumeric code, and a per-source backoff on wrong codes.
+//!
+//! Beyond the Python contract, a member of the operator group can ask the
+//! local socket ([`crate::local`]) for a one-time pairing code: sent once to
+//! `GET /api/auth/session` it is spent and answered with a session token,
+//! valid until the runtime restarts, that the console uses from then on.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::net::IpAddr;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -17,6 +22,11 @@ const MAX_FAILURES: u32 = 5;
 const FAILURE_WINDOW: Duration = Duration::from_secs(60);
 const LOCKOUT: Duration = Duration::from_secs(30);
 const WWW_AUTHENTICATE: &str = "Bearer realm=\"Sniff4Hound\"";
+/// How long a pairing code can be redeemed.
+pub const PAIRING_TTL: Duration = Duration::from_secs(600);
+const MAX_PAIRING_CODES: usize = 16;
+const MAX_SESSIONS: usize = 256;
+pub const SESSION_TOKEN_LENGTH: usize = 40;
 
 pub fn is_valid_code(code: &str) -> bool {
     code.len() == SECURITY_CODE_LENGTH && code.bytes().all(|b| b.is_ascii_alphanumeric())
@@ -24,13 +34,17 @@ pub fn is_valid_code(code: &str) -> bool {
 
 /// Uniform random code (rejection sampling, no modulo bias).
 pub fn generate_code() -> String {
-    let mut out = String::with_capacity(SECURITY_CODE_LENGTH);
+    random_token(SECURITY_CODE_LENGTH)
+}
+
+fn random_token(length: usize) -> String {
+    let mut out = String::with_capacity(length);
     let limit = 256 - (256 % ALPHABET.len());
-    while out.len() < SECURITY_CODE_LENGTH {
+    while out.len() < length {
         let mut buf = [0u8; 16];
         random_bytes(&mut buf);
         for b in buf {
-            if (b as usize) < limit && out.len() < SECURITY_CODE_LENGTH {
+            if (b as usize) < limit && out.len() < length {
                 out.push(ALPHABET[b as usize % ALPHABET.len()] as char);
             }
         }
@@ -134,10 +148,18 @@ struct Failures {
     locked_until: Option<Instant>,
 }
 
+/// Pairing codes waiting to be redeemed and the sessions they opened.
+#[derive(Default)]
+struct Grants {
+    pairing: Vec<(String, Instant)>,
+    sessions: VecDeque<String>,
+}
+
 pub struct Auth {
     code: String,
     require_auth: bool,
     failures: Mutex<HashMap<IpAddr, Failures>>,
+    grants: Mutex<Grants>,
 }
 
 pub enum Decision {
@@ -153,7 +175,64 @@ impl Auth {
             code,
             require_auth,
             failures: Mutex::new(HashMap::new()),
+            grants: Mutex::new(Grants::default()),
         }
+    }
+
+    /// A fresh one-time code for linking another browser, valid for
+    /// [`PAIRING_TTL`]; `None` when authentication is off.
+    pub fn issue_pairing_code(&self) -> Option<String> {
+        if !self.require_auth {
+            return None;
+        }
+        let now = Instant::now();
+        let mut grants = self.grants.lock().unwrap_or_else(|e| e.into_inner());
+        grants
+            .pairing
+            .retain(|(_, issued)| now - *issued < PAIRING_TTL);
+        if grants.pairing.len() >= MAX_PAIRING_CODES {
+            grants.pairing.remove(0);
+        }
+        let code = loop {
+            let code = generate_code();
+            if code != self.code && !grants.pairing.iter().any(|(c, _)| *c == code) {
+                break code;
+            }
+        };
+        grants.pairing.push((code.clone(), now));
+        Some(code)
+    }
+
+    /// Spends a live pairing code and opens a session for it.
+    fn redeem_pairing_code(&self, token: &str) -> Option<String> {
+        let now = Instant::now();
+        let mut grants = self.grants.lock().unwrap_or_else(|e| e.into_inner());
+        grants
+            .pairing
+            .retain(|(_, issued)| now - *issued < PAIRING_TTL);
+        let index = grants
+            .pairing
+            .iter()
+            .position(|(code, _)| constant_time_eq(code.as_bytes(), token.as_bytes()))?;
+        grants.pairing.remove(index);
+        if grants.sessions.len() >= MAX_SESSIONS {
+            grants.sessions.pop_front();
+        }
+        let session = random_token(SESSION_TOKEN_LENGTH);
+        grants.sessions.push_back(session.clone());
+        Some(session)
+    }
+
+    fn is_session(&self, token: &str) -> bool {
+        if token.len() != SESSION_TOKEN_LENGTH {
+            return false;
+        }
+        let grants = self.grants.lock().unwrap_or_else(|e| e.into_inner());
+        // Every entry is compared, so the answer takes the same time
+        // whichever one matches.
+        grants.sessions.iter().fold(false, |found, s| {
+            constant_time_eq(s.as_bytes(), token.as_bytes()) | found
+        })
     }
 
     pub fn code(&self) -> &str {
@@ -219,7 +298,7 @@ impl Auth {
         if let Some(seconds) = self.retry_after(ip) {
             return Decision::RateLimited(seconds);
         }
-        if constant_time_eq(token.as_bytes(), self.code.as_bytes()) {
+        if constant_time_eq(token.as_bytes(), self.code.as_bytes()) || self.is_session(token) {
             self.register_success(ip);
             Decision::Allowed
         } else {
@@ -283,6 +362,18 @@ impl Auth {
         if !self.require_auth {
             return Response::json(&base(true, "Autenticación no requerida"));
         }
+        // A pairing code is good once, here: it is swapped for a session.
+        let ip = request.client.ip();
+        if let Some(token) = request_token(request).filter(|t| is_valid_code(t)) {
+            if self.retry_after(ip).is_none() {
+                if let Some(session) = self.redeem_pairing_code(&token) {
+                    self.register_success(ip);
+                    let mut body = base(true, "Equipo vinculado");
+                    body.set("session_token", session);
+                    return Response::json(&body);
+                }
+            }
+        }
         match self.check(request) {
             Decision::Allowed => Response::json(&base(true, "Autenticado")),
             Decision::Missing => Response::json(&base(false, "Código de seguridad requerido")),
@@ -295,6 +386,7 @@ impl Auth {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wsbuilder::Json;
 
     #[test]
     fn origin_tuples() {
@@ -362,6 +454,57 @@ mod tests {
         }
         let good = Request::new("GET", "/api/x").with_header("Authorization", "Bearer Ab3dEf7h");
         assert!(matches!(auth.check(&good), Decision::RateLimited(_)));
+    }
+
+    #[test]
+    fn pairing_code_is_spent_once_for_a_session() {
+        let auth = Auth::new("Ab3dEf7h".into(), true);
+        let pairing = auth.issue_pairing_code().unwrap();
+        assert!(is_valid_code(&pairing) && pairing != "Ab3dEf7h");
+        // Not a credential by itself on other routes.
+        let direct = Request::new("GET", "/api/x")
+            .with_header("Authorization", &format!("Bearer {pairing}"));
+        assert!(matches!(auth.check(&direct), Decision::Invalid));
+        let redeem = || {
+            let r = Request::new("GET", "/api/auth/session")
+                .with_header("Authorization", &format!("Bearer {pairing}"));
+            let response = auth.session(&r);
+            Json::parse(std::str::from_utf8(response.body_bytes().unwrap()).unwrap()).unwrap()
+        };
+        let first = redeem();
+        assert_eq!(
+            first.get("authenticated").and_then(Json::as_bool),
+            Some(true)
+        );
+        let session = first
+            .get("session_token")
+            .and_then(Json::as_str)
+            .unwrap()
+            .to_string();
+        assert_eq!(session.len(), SESSION_TOKEN_LENGTH);
+        let again = redeem();
+        assert_eq!(
+            again.get("authenticated").and_then(Json::as_bool),
+            Some(false)
+        );
+        assert!(again.get("session_token").is_none());
+        let with_session = Request::new("GET", "/api/x")
+            .with_header("Authorization", &format!("Bearer {session}"));
+        assert!(matches!(auth.check(&with_session), Decision::Allowed));
+    }
+
+    #[test]
+    fn pairing_codes_are_bounded_and_off_without_auth() {
+        assert!(Auth::new("Ab3dEf7h".into(), false)
+            .issue_pairing_code()
+            .is_none());
+        let auth = Auth::new("Ab3dEf7h".into(), true);
+        let first = auth.issue_pairing_code().unwrap();
+        for _ in 0..MAX_PAIRING_CODES {
+            auth.issue_pairing_code();
+        }
+        assert!(auth.redeem_pairing_code(&first).is_none());
+        assert!(auth.grants.lock().unwrap().pairing.len() <= MAX_PAIRING_CODES);
     }
 
     #[test]

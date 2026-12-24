@@ -63,3 +63,47 @@ test("pins the runtime CA", { skip: !fixture }, () => {
   assert.ok(!runtime.verifyLeaf(leaf, ca, "example.com"));
   assert.ok(!runtime.verifyLeaf(leaf, null, "127.0.0.1"));
 });
+
+function fakeSocket(dir, reply) {
+  const net = require("node:net");
+  const socketPath = path.join(dir, "local.sock");
+  const seen = [];
+  const server = net.createServer((conn) => {
+    conn.setEncoding("utf8");
+    conn.once("data", (line) => {
+      seen.push(line);
+      conn.end(`${JSON.stringify(reply)}\n`);
+    });
+  });
+  return new Promise((resolve) => server.listen(socketPath, () => resolve({ server, socketPath, seen })));
+}
+
+test("asks the local socket for the code before the file", async () => {
+  const dir = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "s4h-sock-"));
+  const { server, socketPath, seen } = await fakeSocket(dir, { status: "ok", require_auth: true, code: "Zz9yXw8v" });
+  try {
+    const result = await runtime.obtainSecurityCode({ socketPath, codePath: path.join(dir, "missing") });
+    assert.deepEqual(result, { code: "Zz9yXw8v", problem: "" });
+    assert.deepEqual(seen, ["code\n"]);
+  } finally {
+    server.close();
+  }
+});
+
+test("a refused user is told why; a missing socket falls back to the file", async () => {
+  const dir = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "s4h-sock-"));
+  const { server, socketPath } = await fakeSocket(dir, { status: "error", code: "forbidden", message: "no" });
+  try {
+    const refused = await runtime.obtainSecurityCode({ socketPath, codePath: path.join(dir, "missing") });
+    assert.deepEqual(refused, { code: null, problem: "forbidden" });
+  } finally {
+    server.close();
+  }
+  const file = path.join(dir, "security-code");
+  fs.writeFileSync(file, "Ab3dEf7h\n");
+  const fromFile = await runtime.obtainSecurityCode({ socketPath: path.join(dir, "nope.sock"), codePath: file });
+  assert.deepEqual(fromFile, { code: "Ab3dEf7h", problem: "" });
+  const none = await runtime.obtainSecurityCode({ socketPath: path.join(dir, "nope.sock"), codePath: path.join(dir, "x") });
+  assert.deepEqual(none, { code: null, problem: "unavailable" });
+  assert.equal(runtime.resolveSettings({}, "").socketPath, "/run/sniff4hound/local.sock");
+});

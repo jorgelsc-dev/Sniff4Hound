@@ -293,3 +293,50 @@ test("SOC evidence tables bind existing computed rows", () => {
     assert.equal(vm[binding[1]].length, 1);
   }
 });
+
+test("a pairing code from the URL is swapped for the session token it buys", async () => {
+  const originalWindow = globalThis.window;
+  const originalFetch = globalThis.fetch;
+  const session = "S".repeat(40);
+  const runtimeAuth = [];
+  globalThis.window = {
+    localStorage: memoryStorage(),
+    sessionStorage: memoryStorage(),
+    location: {
+      href: "https://sensor/?code=Pair1234",
+      origin: "https://sensor",
+      protocol: "https:",
+      hostname: "sensor",
+      port: "",
+    },
+    history: { replaceState() {} },
+  };
+  globalThis.fetch = async (url, options = {}) => {
+    const path = String(url);
+    if (path.endsWith("/api/auth/session")) {
+      assert.equal(options.headers["X-Security-Code"], "Pair1234");
+      return new Response(JSON.stringify({ require_auth: true, authenticated: true, session_token: session }), { status: 200 });
+    }
+    if (path.endsWith("/api/runtime/")) {
+      runtimeAuth.push(options.headers && options.headers.Authorization);
+      return new Response(JSON.stringify({ runtime: { mode: "sniffer" } }), { status: 200 });
+    }
+    return new Response(JSON.stringify({}), { status: 200 });
+  };
+
+  try {
+    await appStore.bootstrap();
+    assert.equal(appStore.state.authToken, session);
+    assert.ok(runtimeAuth.length > 0);
+    assert.ok(runtimeAuth.every((value) => value === `Bearer ${session}`));
+    assert.equal(globalThis.window.sessionStorage.getItem("sniff4hound.securityCode"), null);
+  } finally {
+    appStore.signOut();
+    appStore.state.authStatus = "unknown";
+    appStore.state.authRequired = false;
+    appStore.state.authReady = false;
+    appStore.state.authPromptOpen = false;
+    globalThis.window = originalWindow;
+    globalThis.fetch = originalFetch;
+  }
+});
